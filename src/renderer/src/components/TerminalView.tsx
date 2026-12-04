@@ -16,6 +16,10 @@ interface Props {
   resizing?: boolean
   /** When false the terminal is mounted but hidden (another tab is showing). */
   active?: boolean
+  /** Integrated only: fired once the pty has finished (re)spawning for this mount.
+   *  Lets a caller stagger many restored terminals — start the next only when the
+   *  previous one's heavy spawn is done, instead of spawning them all at once. */
+  onReady?: () => void
 }
 
 const XTERM_THEME = {
@@ -41,11 +45,13 @@ const XTERM_THEME = {
 function IntegratedTerminal({
   target,
   active,
-  resizing
+  resizing,
+  onReady
 }: {
   target: TerminalTarget
   active: boolean
   resizing: boolean
+  onReady?: () => void
 }): JSX.Element {
   const t = useT()
   const hostRef = useRef<HTMLDivElement>(null)
@@ -54,6 +60,9 @@ function IntegratedTerminal({
   const ptyIdRef = useRef<string | null>(null)
   const targetRef = useRef(target)
   targetRef.current = target
+  // Read through a ref so the mount effect can stay `[]` (never re-create the pty).
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
   const resizingRef = useRef(resizing)
   resizingRef.current = resizing
   const lastSizeRef = useRef({ cols: 0, rows: 0 })
@@ -208,6 +217,8 @@ function IntegratedTerminal({
         window.api.log('debug', 'terminal', 'pty created', { ptyId: ptyIdRef.current, cols: term.cols, rows: term.rows })
         if (!ptyIdRef.current) term.writeln(t('terminal.unavailable'))
         else fitToVisible()
+        // Heavy spawn done (or failed) → let a staggered restore start the next tab.
+        onReadyRef.current?.()
       })
     })
 
@@ -363,9 +374,9 @@ function ExternalTerminal({ target }: { target: TerminalTarget }): JSX.Element {
   )
 }
 
-export function TerminalView({ target, integrated, active = true, resizing = false }: Props): JSX.Element {
+export function TerminalView({ target, integrated, active = true, resizing = false, onReady }: Props): JSX.Element {
   return integrated ? (
-    <IntegratedTerminal target={target} active={active} resizing={resizing} />
+    <IntegratedTerminal target={target} active={active} resizing={resizing} onReady={onReady} />
   ) : (
     <ExternalTerminal target={target} />
   )
