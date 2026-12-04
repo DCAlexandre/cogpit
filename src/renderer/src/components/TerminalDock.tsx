@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, ChevronDown, ChevronUp, TerminalSquare, Pause, Smartphone } from 'lucide-react'
+import { X, ChevronDown, ChevronUp, TerminalSquare, Pause, Smartphone, Loader2 } from 'lucide-react'
 import type { TerminalTarget } from '@shared/types'
 import { TerminalView } from './TerminalView'
 import { Button } from './ui/button'
@@ -28,6 +28,11 @@ interface Props {
   mobileControlled: Map<string, string>
   /** "Reprendre": reclaim a phone-controlled session (reloads its tab). */
   onReclaim: (sessionId: string) => void
+  /** Keys whose TerminalView may mount now. A restored tab outside this set is
+   *  queued (no pty yet) so we don't spawn every session's pty at once. */
+  warmKeys: Set<string>
+  /** A warmed tab finished spawning its pty → the dock can warm the next queued one. */
+  onReady: (key: string) => void
 }
 
 const STRIP_H = 34
@@ -45,7 +50,9 @@ export function TerminalDock({
   onReorder,
   onToggleCollapse,
   mobileControlled,
-  onReclaim
+  onReclaim,
+  warmKeys,
+  onReady
 }: Props): JSX.Element {
   const t = useT()
   const [height, setHeight] = useState(340)
@@ -101,6 +108,7 @@ export function TerminalDock({
           {terminals.map((term) => {
             const on = term.key === activeKey
             const paused = !!term.sessionId && mobileControlled.has(term.sessionId)
+            const queued = !paused && !warmKeys.has(term.key)
             return (
               <div
                 key={term.key}
@@ -140,6 +148,8 @@ export function TerminalDock({
               >
                 {paused ? (
                   <Pause className="h-3 w-3 shrink-0 text-primary" />
+                ) : queued ? (
+                  <span className="led led-active animate-led-pulse" title={t('dock.queued')} />
                 ) : (
                   <span className={cn('led led-live', on && 'animate-led-pulse')} />
                 )}
@@ -178,25 +188,45 @@ export function TerminalDock({
       <div className={cn('relative min-h-0 flex-1', collapsed && 'hidden')}>
         {terminals.map((term) => {
           const device = term.sessionId ? mobileControlled.get(term.sessionId) : undefined
+          const warm = warmKeys.has(term.key)
           return (
             <div key={term.key} className={cn('absolute inset-0', term.key !== activeKey && 'hidden')}>
               {device ? (
                 // Paused: the TerminalView is unmounted (its pty killed) while a
                 // phone drives. Clearing control remounts it → `claude --resume`.
                 <PausedTab device={device} onReclaim={() => onReclaim(term.sessionId as string)} />
-              ) : (
+              ) : warm ? (
                 <TerminalView
                   target={term.target}
                   integrated
                   active={!collapsed && term.key === activeKey}
                   resizing={resizing}
+                  onReady={() => onReady(term.key)}
                 />
+              ) : (
+                // Restored but still queued: no TerminalView yet (so no pty spawns).
+                // It warms up on its turn — or immediately if the user selects it.
+                <QueuedTab />
               )}
             </div>
           )
         })}
       </div>
     </section>
+  )
+}
+
+/** Placeholder for a restored tab waiting its turn to load. No TerminalView is
+ *  mounted yet, so no pty spawns — the point of the staggered restore. Rarely
+ *  seen (the selected tab warms first), it's the fallback if the user opens a
+ *  still-queued tab before its turn (selecting it warms it right away). */
+function QueuedTab(): JSX.Element {
+  const t = useT()
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-background/40 text-center">
+      <Loader2 className="h-5 w-5 animate-spin text-primary/70" />
+      <div className="text-xs text-muted-foreground">{t('dock.queuedHint')}</div>
+    </div>
   )
 }
 

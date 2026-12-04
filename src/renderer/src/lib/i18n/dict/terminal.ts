@@ -12,6 +12,8 @@ const terminal = {
     'dock.controlledBy': 'Contrôlée depuis {device}',
     'dock.controlledHint': 'Session en pause sur le PC pendant le pilotage mobile. « Reprendre » recharge la conversation (claude --resume).',
     'dock.reclaim': 'Reprendre',
+    'dock.queued': 'En file — se recharge à son tour',
+    'dock.queuedHint': 'Reprise de la session…',
     // TerminalView
     'terminal.ended': '\r\n\x1b[2m— session terminée —\x1b[0m',
     'terminal.unavailable': '\x1b[31mTerminal intégré indisponible.\x1b[0m',
@@ -43,6 +45,8 @@ const terminal = {
     'dock.controlledBy': 'Controlled from {device}',
     'dock.controlledHint': 'Paused on the PC while a phone drives it. "Resume" reloads the conversation (claude --resume).',
     'dock.reclaim': 'Resume',
+    'dock.queued': 'Queued — loads when its turn comes',
+    'dock.queuedHint': 'Resuming the session…',
     // TerminalView
     'terminal.ended': '\r\n\x1b[2m— session ended —\x1b[0m',
     'terminal.unavailable': '\x1b[31mIntegrated terminal unavailable.\x1b[0m',
