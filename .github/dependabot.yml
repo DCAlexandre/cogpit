@@ -14,6 +14,19 @@ updates:
         patterns:
           - "*"
 
+  # Mobile companion sub-project (its own package.json / lockfile)
+  - package-ecosystem: npm
+    directory: "/mobile"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      dependencies:
+        patterns:
+          - "*"
+
   # Keep GitHub Actions pinned versions up to date
   - package-ecosystem: github-actions
     directory: "/"
