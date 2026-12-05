@@ -14,6 +14,10 @@ const terminal = {
     'dock.reclaim': 'Reprendre',
     'dock.queued': 'En file — se recharge à son tour',
     'dock.queuedHint': 'Reprise de la session…',
+    'dock.pausedShort': 'En pause (pilotée depuis le mobile)',
+    'dock.stateWorking': 'Claude travaille…',
+    'dock.stateWaiting': 'Claude attend ta réponse',
+    'dock.stateIdle': 'Au repos',
     // TerminalView
     'terminal.ended': '\r\n\x1b[2m— session terminée —\x1b[0m',
     'terminal.unavailable': '\x1b[31mTerminal intégré indisponible.\x1b[0m',
@@ -47,6 +51,10 @@ const terminal = {
     'dock.reclaim': 'Resume',
     'dock.queued': 'Queued — loads when its turn comes',
     'dock.queuedHint': 'Resuming the session…',
+    'dock.pausedShort': 'Paused (driven from mobile)',
+    'dock.stateWorking': 'Claude is working…',
+    'dock.stateWaiting': 'Claude needs your input',
+    'dock.stateIdle': 'Idle',
     // TerminalView
     'terminal.ended': '\r\n\x1b[2m— session ended —\x1b[0m',
     'terminal.unavailable': '\x1b[31mIntegrated terminal unavailable.\x1b[0m',

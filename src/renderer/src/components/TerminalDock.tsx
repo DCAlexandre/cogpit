@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { X, ChevronDown, ChevronUp, TerminalSquare, Pause, Smartphone, Loader2 } from 'lucide-react'
-import type { TerminalTarget } from '@shared/types'
+import type { TerminalTarget, SessionState } from '@shared/types'
 import { TerminalView } from './TerminalView'
+import { ChatView } from './ChatView'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
@@ -33,6 +34,16 @@ interface Props {
   warmKeys: Set<string>
   /** A warmed tab finished spawning its pty → the dock can warm the next queued one. */
   onReady: (key: string) => void
+  /** Right-click on a session in the list → the same menu as a history row. */
+  onContextMenu?: (term: OpenTerminal, x: number, y: number) => void
+  /** Project/folder label shown under each session title. */
+  projectFor?: (term: OpenTerminal) => string | null
+  /** Live state of a session (drives its status LED colour). */
+  stateFor?: (term: OpenTerminal) => SessionState | undefined
+  /** Render running sessions as an interactive chat instead of the terminal. */
+  chatMode?: boolean
+  /** Resolve a term to its chat context (session id + transcript path + cwd). */
+  chatInfoFor?: (term: OpenTerminal) => { sessionId?: string; filePath?: string; cwd: string | null } | null
 }
 
 const STRIP_H = 34
@@ -40,6 +51,8 @@ const STRIP_H = 34
 // content. The dock pane is capped to the window minus this, so it can never push
 // its own bottom (and the prompt) or the stats bar off-screen.
 const CHROME = 170
+// Width of the right-hand session list (VS Code-style: terminal left, list right).
+const LIST_W = 232
 
 export function TerminalDock({
   terminals,
@@ -52,7 +65,12 @@ export function TerminalDock({
   mobileControlled,
   onReclaim,
   warmKeys,
-  onReady
+  onReady,
+  onContextMenu,
+  projectFor,
+  stateFor,
+  chatMode,
+  chatInfoFor
 }: Props): JSX.Element {
   const t = useT()
   const [height, setHeight] = useState(340)
@@ -100,20 +118,85 @@ export function TerminalDock({
         />
       )}
 
-      {/* Tab strip */}
-      <div className="flex h-[34px] shrink-0 items-center gap-1 border-b border-border bg-background/60 px-2">
+      {/* Header: label + count + collapse. The running sessions themselves live
+          in the right-hand list below, VS Code-style. */}
+      <div className="flex h-[34px] shrink-0 items-center gap-1.5 border-b border-border bg-background/60 px-2">
         <TerminalSquare className="h-3.5 w-3.5 shrink-0 text-primary" />
-        <span className="hud-label mr-1 shrink-0">{t('dock.label')}</span>
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <span className="hud-label shrink-0">{t('dock.label')}</span>
+        <span className="font-mono text-[10px] text-muted-foreground/70">[{terminals.length}]</span>
+        <div className="flex-1" />
+        <Button
+          size="icon"
+          variant="ghost"
+          data-testid="dock-collapse"
+          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-primary"
+          onClick={onToggleCollapse}
+          title={collapsed ? t('dock.show') : t('dock.collapse')}
+          aria-label={collapsed ? t('dock.showAria') : t('dock.collapseAria')}
+        >
+          {collapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </Button>
+      </div>
+
+      {/* Body: active terminal on the left, the stacked session list on the right.
+          Collapsing just hides the body; it must never unmount a TerminalView or
+          its pty would be killed. */}
+      <div className={cn('flex min-h-0 flex-1', collapsed && 'hidden')}>
+        {/* Stacked terminals — ALWAYS mounted (so ptys keep running), only the
+            active one shown. */}
+        <div className="relative min-h-0 flex-1">
+          {terminals.map((term) => {
+            const device = term.sessionId ? mobileControlled.get(term.sessionId) : undefined
+            const warm = warmKeys.has(term.key)
+            const chatInfo = chatMode ? chatInfoFor?.(term) ?? null : null
+            return (
+              <div key={term.key} className={cn('absolute inset-0', term.key !== activeKey && 'hidden')}>
+                {device ? (
+                  // Paused: the TerminalView is unmounted (its pty killed) while a
+                  // phone drives. Clearing control remounts it → `claude --resume`.
+                  <PausedTab device={device} onReclaim={() => onReclaim(term.sessionId as string)} />
+                ) : chatMode ? (
+                  // Chat mode: drive the session via the Agent SDK. No TerminalView
+                  // is mounted, so no pty runs → a single writer, no transcript clash.
+                  <ChatView sessionId={chatInfo?.sessionId} filePath={chatInfo?.filePath} cwd={chatInfo?.cwd ?? null} />
+                ) : warm ? (
+                  <TerminalView
+                    target={term.target}
+                    integrated
+                    active={!collapsed && term.key === activeKey}
+                    resizing={resizing}
+                    onReady={() => onReady(term.key)}
+                  />
+                ) : (
+                  // Restored but still queued: no TerminalView yet (so no pty spawns).
+                  <QueuedTab />
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Right-hand session list (replaces the old horizontal tab strip). */}
+        <aside
+          className="flex shrink-0 flex-col overflow-y-auto border-l border-border bg-background/40"
+          style={{ width: LIST_W }}
+        >
           {terminals.map((term) => {
             const on = term.key === activeKey
             const paused = !!term.sessionId && mobileControlled.has(term.sessionId)
             const queued = !paused && !warmKeys.has(term.key)
+            const project = projectFor?.(term) ?? null
+            const state = paused || queued ? undefined : stateFor?.(term)
             return (
               <div
                 key={term.key}
                 draggable
                 onClick={() => onActivate(term.key)}
+                onContextMenu={(e) => {
+                  if (!onContextMenu) return
+                  e.preventDefault()
+                  onContextMenu(term, e.clientX, e.clientY)
+                }}
                 onDragStart={(e) => {
                   dragKey.current = term.key
                   e.dataTransfer.effectAllowed = 'move'
@@ -138,28 +221,37 @@ export function TerminalDock({
                   setDragOverKey(null)
                 }}
                 className={cn(
-                  'group flex h-[26px] shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2 font-mono text-[11px] transition-colors',
+                  'group flex shrink-0 cursor-pointer items-center gap-2 border-l-2 px-2.5 py-2 font-mono text-[11px] transition-colors',
                   on
-                    ? 'border-live/50 bg-live/10 text-live'
-                    : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
-                  dragOverKey === term.key && 'ring-1 ring-primary/70'
+                    ? 'border-l-live bg-live/10 text-live'
+                    : 'border-l-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
+                  dragOverKey === term.key && 'ring-1 ring-inset ring-primary/70'
                 )}
-                title={term.title}
+                title={project ? `${term.title} — ${project}` : term.title}
               >
                 {paused ? (
-                  <Pause className="h-3 w-3 shrink-0 text-primary" />
+                  <span className="flex shrink-0" title={t('dock.pausedShort')}>
+                    <Pause className="h-3 w-3 text-primary" />
+                  </span>
                 ) : queued ? (
                   <span className="led led-active animate-led-pulse" title={t('dock.queued')} />
                 ) : (
-                  <span className={cn('led led-live', on && 'animate-led-pulse')} />
+                  <StateLed state={state} on={on} t={t} />
                 )}
-                <span className="max-w-[160px] truncate">{term.title}</span>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate leading-tight">{term.title}</span>
+                  {project && (
+                    <span className="truncate text-[10px] leading-tight text-muted-foreground/60">
+                      {project}
+                    </span>
+                  )}
+                </div>
                 <button
                   onClick={(e) => {
                     e.stopPropagation()
                     onClose(term.key)
                   }}
-                  className="rounded-sm p-0.5 opacity-50 transition-opacity hover:bg-destructive/20 hover:text-destructive hover:opacity-100"
+                  className="shrink-0 rounded-sm p-0.5 opacity-0 transition-opacity hover:bg-destructive/20 hover:text-destructive group-hover:opacity-100"
                   title={t('dock.closeSession')}
                   aria-label={t('dock.closeSession')}
                 >
@@ -168,52 +260,29 @@ export function TerminalDock({
               </div>
             )
           })}
-        </div>
-        <Button
-          size="icon"
-          variant="ghost"
-          data-testid="dock-collapse"
-          className="h-7 w-7 shrink-0 text-muted-foreground hover:text-primary"
-          onClick={onToggleCollapse}
-          title={collapsed ? t('dock.show') : t('dock.collapse')}
-          aria-label={collapsed ? t('dock.showAria') : t('dock.collapseAria')}
-        >
-          {collapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        </Button>
-      </div>
-
-      {/* Stacked terminals — ALWAYS mounted (so ptys keep running in the
-          background), only the active one shown. Collapsing just hides the pane;
-          it must never unmount a TerminalView or its pty would be killed. */}
-      <div className={cn('relative min-h-0 flex-1', collapsed && 'hidden')}>
-        {terminals.map((term) => {
-          const device = term.sessionId ? mobileControlled.get(term.sessionId) : undefined
-          const warm = warmKeys.has(term.key)
-          return (
-            <div key={term.key} className={cn('absolute inset-0', term.key !== activeKey && 'hidden')}>
-              {device ? (
-                // Paused: the TerminalView is unmounted (its pty killed) while a
-                // phone drives. Clearing control remounts it → `claude --resume`.
-                <PausedTab device={device} onReclaim={() => onReclaim(term.sessionId as string)} />
-              ) : warm ? (
-                <TerminalView
-                  target={term.target}
-                  integrated
-                  active={!collapsed && term.key === activeKey}
-                  resizing={resizing}
-                  onReady={() => onReady(term.key)}
-                />
-              ) : (
-                // Restored but still queued: no TerminalView yet (so no pty spawns).
-                // It warms up on its turn — or immediately if the user selects it.
-                <QueuedTab />
-              )}
-            </div>
-          )
-        })}
+        </aside>
       </div>
     </section>
   )
+}
+
+/** Status LED coloured by the session's live state:
+ *  working = amber pulse, waiting (needs you) = red pulse, idle = steady green.
+ *  Unknown state (hooks not wired / not yet reported) falls back to idle green. */
+function StateLed({
+  state,
+  on,
+  t
+}: {
+  state: SessionState | undefined
+  on: boolean
+  t: ReturnType<typeof useT>
+}): JSX.Element {
+  if (state === 'working')
+    return <span className="led led-active animate-led-pulse" title={t('dock.stateWorking')} />
+  if (state === 'waiting')
+    return <span className="led led-danger animate-led-pulse" title={t('dock.stateWaiting')} />
+  return <span className={cn('led led-live', on && 'animate-led-pulse')} title={t('dock.stateIdle')} />
 }
 
 /** Placeholder for a restored tab waiting its turn to load. No TerminalView is
