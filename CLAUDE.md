@@ -79,6 +79,27 @@ work without ESM friction), ESM React renderer.
 - Scanning caches parsed metadata by `path + mtime + size` (`parse-cache.json`); the
   first cold scan of a large store is slow, later ones are instant.
 
+## Working on this repo while the app is running
+
+The maintainer uses Cogpit as a **daily driver with live Claude Code sessions open**. A
+change must never kill those sessions out from under them.
+
+- **Implement every change in a git worktree, never in the live checkout.** Editing the
+  live checkout under `pnpm start` triggers Vite HMR (or an electron-vite restart) in the
+  running app. Create a worktree, work there, and never run `pnpm start` in it.
+- **Deliver as a PR + short report.** The maintainer merges and restarts Cogpit at a
+  natural break (between Claude turns, not mid-turn). That restart is the only disruption,
+  and it is on their schedule.
+- **Classify every change by disruption level and state it in the report:**
+  - **renderer-only** (`src/renderer/**`) → HMR-safe; under `pnpm start` the ptys (which
+    live in the main process) survive. Lowest risk.
+  - **touches main or preload** (`src/main/**`, `src/preload/**`) → forces an Electron
+    restart, which **kills the ptys** (they are children of the main process). Requires a
+    full relaunch — flag it loudly.
+- ptys are not detached, so a main/preload restart always ends running sessions. Making
+  sessions survive a UI restart would need a detached pty-host process (big lift — not
+  assumed by default).
+
 ## Conventions
 
 - **Design language: "amber-phosphor flight deck."** Pure amber (`#FFB000`) on near-black,
