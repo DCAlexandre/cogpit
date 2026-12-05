@@ -10,7 +10,10 @@ import { hkdf } from '@noble/hashes/hkdf'
 import { sha256 } from '@noble/hashes/sha2'
 import { randomBytes, hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils'
 
-const INFO = new TextEncoder().encode('cogpit-noise-1')
+// Protocol label (prologue): domain-separates the KDF and resists cross-version
+// confusion/downgrade. v2 binds an explicit transcript hash, so it is NOT
+// wire-compatible with v1 — phones paired on v1 must re-scan the QR.
+const PROTOCOL = new TextEncoder().encode('Cogpit-Noise-NKpsk-v2')
 
 export const KEY_LEN = 32
 
@@ -32,6 +35,13 @@ export function newPsk(): Uint8Array {
 export const toHex = bytesToHex
 export const fromHex = hexToBytes
 
+/** Transcript hash: binds the protocol label and both ephemeral public keys.
+ *  Tampering with any handshake byte changes it → the derived keys differ →
+ *  the responder's first sealed frame fails to open. */
+function transcriptHash(ePub: Uint8Array, fPub: Uint8Array): Uint8Array {
+  return sha256(concatBytes(PROTOCOL, ePub, fPub))
+}
+
 function deriveKeys(
   ePub: Uint8Array,
   fPub: Uint8Array,
@@ -40,8 +50,8 @@ function deriveKeys(
   psk: Uint8Array
 ): { c2s: Uint8Array; s2c: Uint8Array } {
   const ikm = concatBytes(dhEs, dhEe, psk)
-  const salt = concatBytes(ePub, fPub)
-  const out = hkdf(sha256, ikm, salt, INFO, 64)
+  const salt = transcriptHash(ePub, fPub)
+  const out = hkdf(sha256, ikm, salt, PROTOCOL, 64)
   return { c2s: out.slice(0, 32), s2c: out.slice(32, 64) }
 }
 

@@ -18,7 +18,8 @@ import { refreshTrayMenu } from './lib/tray'
 import { openExternalTerminal } from './lib/terminal'
 import { createPty, writePty, resizePty, killPty, killAllPty, ptyStatus } from './lib/pty'
 import { detectIde, openInIde } from './lib/ide'
-import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity } from './mobile'
+import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity, generateWireguard, saveWireguardPcConfig } from './mobile'
+import type { WgOptions } from './mobile/wireguard'
 import { resolveClaude, installClaude, updateClaude } from './mobile/claudeBin'
 import { setLiveDockSessions } from './mobile/dockState'
 import { desktopReclaim } from './mobile/control'
@@ -150,6 +151,8 @@ export function registerIpc(): void {
   handle('mobile:claudeInfo', () => resolveClaude())
   handle('mobile:claudeInstall', () => installClaude())
   handle('mobile:claudeUpdate', () => updateClaude())
+  handle('mobile:wgGenerate', (_e, opts: WgOptions) => generateWireguard(opts))
+  handle('mobile:wgSaveConfig', (_e, text: string) => saveWireguardPcConfig(text))
   ipcMain.on('mobile:setLiveSessions', (_e, ids: string[]) => setLiveDockSessions(Array.isArray(ids) ? ids : []))
   // Desktop user clicked "Reprendre" on a tab paused by a phone: reclaim control
   // (the renderer reloads the pty, which re-resumes and picks up the phone's turns).
