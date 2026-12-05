@@ -108,6 +108,31 @@ export interface MobileStatus {
   interactive: boolean
 }
 
+/** Options for generating a peer-to-peer WireGuard tunnel (no account/server). */
+export interface WireguardOptions {
+  /** reachable PC address for the phone's Endpoint (public IP or DDNS host). */
+  endpointHost: string
+  listenPort?: number
+  subnet?: string
+}
+
+/** Everything the UI needs to walk a user through the WireGuard setup. */
+export interface WireguardResult {
+  endpointHost: string
+  listenPort: number
+  pcIp: string
+  phoneIp: string
+  cogpitPort: number
+  pcConfig: string
+  phoneConfig: string
+  /** data: URL — QR of the phone config, scanned by the WireGuard mobile app. */
+  phoneConfigQr: string
+  /** Cogpit pairing URL over the tunnel (dials the PC's WireGuard IP). */
+  pairingUrl: string
+  /** data: URL — QR of the pairing URL, scanned in Cogpit once the tunnel is up. */
+  pairingQr: string
+}
+
 /** A session control handoff between the desktop dock and a phone. */
 export interface MobileControlEvent {
   sessionId: string
@@ -267,6 +292,12 @@ export interface CogpitApi {
     reclaim(sessionId: string): void
     /** Control handoffs from the bridge: a phone took a session over, or the desktop reclaimed it. */
     onControl(cb: (e: MobileControlEvent) => void): () => void
+    /** Generate a peer-to-peer WireGuard tunnel + QR codes for off-LAN access. */
+    wireguard: {
+      generate(opts: WireguardOptions): Promise<WireguardResult>
+      /** Write the PC config to userData, reveal it, and return its path. */
+      saveConfig(text: string): Promise<string>
+    }
   }
   /** Fire-and-forget debug log forwarded to the main-process log file (dev). */
   log(level: 'debug' | 'info' | 'warn' | 'error', scope: string, msg: string, data?: unknown): void

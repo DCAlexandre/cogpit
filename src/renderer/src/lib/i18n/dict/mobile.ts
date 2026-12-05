@@ -15,7 +15,23 @@ const mobile = {
     'mobile.claudeinstall': 'Installer',
     'mobile.claudeupdate': 'Mettre à jour',
     'mobile.claudeworking': '…',
-    'mobile.warn': 'À n’utiliser que sur un réseau de confiance.'
+    'mobile.warn': 'À n’utiliser que sur un réseau de confiance.',
+    'wg.title': 'Accès distant (WireGuard)',
+    'wg.desc':
+      'Hors du WiFi, passe par un tunnel WireGuard chiffré, pair-à-pair (aucun compte, aucun serveur). On génère les configs et les QR codes ; il te reste à ouvrir le port UDP sur ta box.',
+    'wg.endpoint': 'Adresse publique du PC (IP ou DDNS)',
+    'wg.port': 'Port UDP',
+    'wg.generate': 'Générer',
+    'wg.generating': 'Génération…',
+    'wg.step1': '1. Sur le téléphone',
+    'wg.step1desc': 'Installe l’app WireGuard, puis « + → Scanner un QR code » et scanne ce code.',
+    'wg.step2': '2. Sur ce PC',
+    'wg.step2desc': 'Installe WireGuard (desktop), importe cette config, et active le tunnel.',
+    'wg.copyconf': 'Copier la config',
+    'wg.saveconf': 'Enregistrer le .conf',
+    'wg.portforward': 'Sur ta box : redirige le port UDP {port} vers ce PC.',
+    'wg.step3': '3. Appairer Cogpit',
+    'wg.step3desc': 'Une fois le tunnel actif des deux côtés, scanne ce QR dans Cogpit mobile.'
   },
   en: {
     'mobile.title': 'Mobile access',
@@ -32,7 +48,23 @@ const mobile = {
     'mobile.claudeinstall': 'Install',
     'mobile.claudeupdate': 'Update',
     'mobile.claudeworking': '…',
-    'mobile.warn': 'Use only on a trusted network.'
+    'mobile.warn': 'Use only on a trusted network.',
+    'wg.title': 'Remote access (WireGuard)',
+    'wg.desc':
+      'Off your Wi-Fi, go through an encrypted peer-to-peer WireGuard tunnel (no account, no server). We generate the configs and QR codes; you just forward the UDP port on your router.',
+    'wg.endpoint': 'PC public address (IP or DDNS)',
+    'wg.port': 'UDP port',
+    'wg.generate': 'Generate',
+    'wg.generating': 'Generating…',
+    'wg.step1': '1. On the phone',
+    'wg.step1desc': 'Install the WireGuard app, then "+ → Scan from QR code" and scan this code.',
+    'wg.step2': '2. On this PC',
+    'wg.step2desc': 'Install WireGuard (desktop), import this config, and activate the tunnel.',
+    'wg.copyconf': 'Copy config',
+    'wg.saveconf': 'Save the .conf',
+    'wg.portforward': 'On your router: forward UDP port {port} to this PC.',
+    'wg.step3': '3. Pair Cogpit',
+    'wg.step3desc': 'Once the tunnel is up on both sides, scan this QR in Cogpit mobile.'
   }
 }
 export default mobile
