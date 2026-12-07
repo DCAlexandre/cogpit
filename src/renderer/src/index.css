@@ -240,6 +240,15 @@
     background: hsl(var(--destructive));
     box-shadow: 0 0 6px hsl(var(--destructive) / 0.8);
   }
+  /* "At rest" — a neutral grey standby dot. Deliberately NOT a theme colour: on the
+     green (pipboy) palette the theme green would read as "working", so idle stays
+     grey across every palette and can never be mistaken for a live/working state.
+     No glow either — a flat dot reads as passive, so only the active states (working
+     / waiting) carry a halo. Just the base 1px ring for edge definition. */
+  .led-idle {
+    background: hsl(var(--muted-foreground) / 0.85);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+  }
 
   .brass-divider {
     height: 1px;

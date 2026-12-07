@@ -91,6 +91,9 @@ export interface Settings {
   terminalMode: TerminalMode
   groupByProject: boolean
   confirmPermanentDelete: boolean
+  /** Show running sessions as a WhatsApp-style chat (driven via the Agent SDK)
+   *  instead of the terminal. Off by default. */
+  chatMode: boolean
   /** Mobile companion bridge: serve the phone app + encrypted WS on the LAN. */
   mobileAccess: boolean
   mobilePort: number
@@ -207,6 +210,30 @@ export interface TerminalState {
   activeKey: string | null
 }
 
+/** Live execution state of a running session, derived from Claude Code hooks.
+ *  `idle` = waiting for you (nothing running), `working` = Claude is thinking /
+ *  running tools, `waiting` = Claude needs you (a permission prompt). */
+export type SessionState = 'idle' | 'working' | 'waiting'
+
+export interface SessionStateEvent {
+  sessionId: string
+  state: SessionState
+}
+
+/** A tool-permission request raised while the desktop chat drives a session. */
+export interface ChatPermissionRequest {
+  id: string
+  tool: string
+  input: unknown
+}
+
+/** Driving-state signals streamed from the desktop chat engine to the renderer.
+ *  The message content itself is rendered from the transcript tail, not from here. */
+export type ChatEvent =
+  | { sessionId: string; kind: 'busy'; busy: boolean }
+  | { sessionId: string; kind: 'permission'; id: string; tool: string; input: unknown }
+  | { sessionId: string; kind: 'error'; text: string }
+
 export interface TrashPayload {
   filePath: string
   projectDir: string
@@ -277,6 +304,20 @@ export interface CogpitApi {
     onMaximized(cb: (maximized: boolean) => void): () => void
   }
   onSessionsChanged(cb: () => void): () => void
+  /** Live session-state updates (idle/working/waiting), derived from Claude Code
+   *  hooks injected into cogpit-launched sessions. Optional: an older preload
+   *  (pre-hooks) simply never fires it, so callers optional-chain this. */
+  onSessionState?(cb: (e: SessionStateEvent) => void): () => void
+  /** Interactive desktop chat: drive a running session via the Agent SDK. The
+   *  transcript renders the messages; these calls handle input + permissions.
+   *  Optional — absent on an older preload. */
+  chat?: {
+    available(): Promise<boolean>
+    send(args: { sessionId: string; cwd: string | null; text: string }): void
+    permission(id: string, allow: boolean): void
+    interrupt(sessionId: string): void
+  }
+  onChat?(cb: (e: ChatEvent) => void): () => void
   /** Mobile companion bridge control (LAN-only, E2E encrypted). */
   mobile: {
     status(): Promise<MobileStatus>

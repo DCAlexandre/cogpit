@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff } from 'lucide-react'
-import type { AppInfo, ProjectSummary, ScanResult, Settings, SessionSummary, TerminalTarget } from '@shared/types'
+import type { AppInfo, ProjectSummary, ScanResult, Settings, SessionState, SessionSummary, TerminalTarget } from '@shared/types'
 import { applyTheme, applyAppearance } from './lib/theme'
 import { LocaleContext, resolveLocale, deviceLocale, translate, type TFunc } from './lib/i18n'
 import { setFormatLocale } from './lib/format'
@@ -13,7 +13,6 @@ import { SettingsModal } from './components/SettingsModal'
 import { TrashModal } from './components/TrashModal'
 import { NewSessionModal } from './components/NewSessionModal'
 import { TerminalDock, type OpenTerminal } from './components/TerminalDock'
-import { LiveStrip } from './components/LiveStrip'
 import { BootSequence } from './components/BootSequence'
 import { RenameModal } from './components/RenameModal'
 import { ContextMenu, type MenuItem } from './components/ui/context-menu'
@@ -50,6 +49,7 @@ export default function App(): JSX.Element {
   const [menu, setMenu] = useState<
     | { kind: 'session'; session: SessionSummary; x: number; y: number }
     | { kind: 'project'; project: ProjectSummary; x: number; y: number }
+    | { kind: 'terminal'; term: OpenTerminal; x: number; y: number }
     | null
   >(null)
 
@@ -66,6 +66,9 @@ export default function App(): JSX.Element {
   // paused (pty killed, overlay shown); clearing one remounts the TerminalView,
   // which re-runs `claude --resume` and reloads the conversation.
   const [mobileControlled, setMobileControlled] = useState<Map<string, string>>(new Map())
+  // Live per-session execution state (idle/working/waiting) from Claude Code hooks,
+  // keyed by sessionId. Drives the status-LED colour in the dock session list.
+  const [sessionStates, setSessionStates] = useState<Map<string, SessionState>>(new Map())
   const terminalsRef = useRef<OpenTerminal[]>([])
   terminalsRef.current = terminals
   const termCounter = useRef(0)
@@ -205,37 +208,56 @@ export default function App(): JSX.Element {
   // conversation surfaces in a scan, adopt it (promote new → resume): record the
   // sessionId and flip the target, so persistence stores the id and a later restore
   // (e.g. the renderer reloading after the PC wakes from sleep) re-runs
-  // `claude --resume <id>` instead of a blank `claude` in the folder. Matching is
-  // conservative: same cwd, created AFTER the tab opened, never a session already
-  // owned by another tab. The `key` is unchanged, so the running pty is NOT
-  // re-created — we only update metadata.
+  // `claude --resume <id>` instead of a blank `claude` in the folder. The `key` is
+  // unchanged, so the running pty is NOT re-created — we only update metadata.
+  //
+  // Matching has no pty↔session link, so it's a heuristic: same cwd, the tab opened
+  // before the conversation was born. The tie-break is the subtle part. When several
+  // blank tabs sit in the same folder (classic case: one left over from a previous
+  // run + the one you just opened), the conversation must go to the tab you actually
+  // typed in — the MOST RECENTLY opened eligible tab — not the oldest. We assign
+  // newest conversations first so each claims its closest tab, and a stale blank tab
+  // can never steal the live/working state from the tab you just started.
   useEffect(() => {
     if (!scan) return
     const cur = terminalsRef.current
-    const claimed = new Set(cur.map((term) => term.sessionId).filter(Boolean) as string[])
-    let changed = false
-    const next = cur.map((term) => {
-      if (term.sessionId || term.target.kind !== 'new' || !term.target.cwd) return term
-      const cwd = term.target.cwd
-      const since = (term.openedAt ?? 0) - 10_000 // small skew: born just after open counts
-      let best: SessionSummary | null = null
-      let bestBorn = -Infinity
-      for (const s of scan.sessions) {
-        if (s.cwd !== cwd || claimed.has(s.id)) continue
-        const born = s.createdAt ? Date.parse(s.createdAt) : NaN
-        if (!Number.isFinite(born) || born < since) continue
-        if (born > bestBorn) {
-          best = s
-          bestBorn = born
-        }
+    // Blank "new" tabs still waiting to adopt a conversation.
+    const pending = cur.filter((term) => !term.sessionId && term.target.kind === 'new' && !!term.target.cwd)
+    if (pending.length === 0) return
+
+    const owned = new Set(cur.map((term) => term.sessionId).filter(Boolean) as string[])
+    // Conversations no tab owns yet, newest first (so the newest gets first pick).
+    const fresh = scan.sessions
+      .filter((s) => !!s.cwd && !owned.has(s.id))
+      .map((s) => ({ s, born: s.createdAt ? Date.parse(s.createdAt) : NaN }))
+      .filter(({ born }) => Number.isFinite(born))
+      .sort((a, b) => b.born - a.born)
+
+    const SKEW = 10_000 // a tab opened just after the session's first line still counts
+    const adopt = new Map<string, SessionSummary>() // tab.key -> session
+    const takenTabs = new Set<string>()
+    for (const { s, born } of fresh) {
+      let pick: OpenTerminal | null = null
+      for (const term of pending) {
+        if (takenTabs.has(term.key) || term.target.cwd !== s.cwd) continue
+        const opened = term.openedAt ?? 0
+        if (opened - SKEW > born) continue // tab opened well after the session → not it
+        if (!pick || opened > (pick.openedAt ?? 0)) pick = term // most recently opened wins
       }
-      if (!best) return term
-      claimed.add(best.id)
-      changed = true
-      window.api.log('info', 'terminal', 'promote new→resume', { key: term.key, sessionId: best.id, cwd })
-      return { ...term, sessionId: best.id, title: best.displayTitle, target: { kind: 'resume' as const, session: best } }
+      if (pick) {
+        takenTabs.add(pick.key)
+        adopt.set(pick.key, s)
+      }
+    }
+    if (adopt.size === 0) return
+
+    const next = cur.map((term) => {
+      const s = adopt.get(term.key)
+      if (!s) return term
+      window.api.log('info', 'terminal', 'promote new→resume', { key: term.key, sessionId: s.id, cwd: term.target.cwd })
+      return { ...term, sessionId: s.id, title: s.displayTitle, target: { kind: 'resume' as const, session: s } }
     })
-    if (changed) setTerminals(next)
+    setTerminals(next)
   }, [scan])
 
   // Re-apply the theme when the OS scheme changes and we're following the system.
@@ -423,6 +445,21 @@ export default function App(): JSX.Element {
     []
   )
 
+  // Live session-state updates from the main process (Claude Code hooks).
+  // Optional-chained: an older/desynced preload without the bridge just never fires.
+  useEffect(
+    () =>
+      window.api.onSessionState?.((e) => {
+        setSessionStates((cur) => {
+          if (cur.get(e.sessionId) === e.state) return cur
+          const next = new Map(cur)
+          next.set(e.sessionId, e.state)
+          return next
+        })
+      }),
+    []
+  )
+
   // Desktop "Reprendre": tell the bridge to release the phone, then clear locally
   // so the tab reloads immediately.
   const reclaimSession = useCallback((sessionId: string) => {
@@ -587,8 +624,47 @@ export default function App(): JSX.Element {
   const sessionCwd = (s: SessionSummary): string | null =>
     s.cwd ?? (s.projectKey.startsWith('dir:') ? null : s.projectKey)
 
+  // Project/folder label for a dock session: the resolved session's project name,
+  // else the folder a "new" tab was opened in.
+  const projectForTerm = (term: OpenTerminal): string | null => {
+    if (term.sessionId) {
+      const s = scan?.sessions.find((x) => x.id === term.sessionId)
+      if (s) return s.projectName
+    }
+    return term.target.cwd ? basename(term.target.cwd) : null
+  }
+
+  const stateForTerm = (term: OpenTerminal): SessionState | undefined =>
+    term.sessionId ? sessionStates.get(term.sessionId) : undefined
+
+  // Chat context for a dock session: its transcript path + cwd, resolved from the
+  // scan. A not-yet-adopted "new" tab has no session to resume, so chat shows a
+  // "session not started" placeholder until it gets promoted.
+  const chatInfoForTerm = (
+    term: OpenTerminal
+  ): { sessionId?: string; filePath?: string; cwd: string | null } | null => {
+    if (term.sessionId) {
+      const s = scan?.sessions.find((x) => x.id === term.sessionId)
+      if (s) return { sessionId: s.id, filePath: s.filePath, cwd: s.cwd }
+    }
+    return { cwd: term.target.cwd ?? null }
+  }
+
   const menuItems = (): MenuItem[] => {
     if (!menu) return []
+    if (menu.kind === 'terminal') {
+      // A running "new" tab that hasn't adopted a conversation yet — no session
+      // metadata, so offer the terminal-level actions only.
+      const cwd = menu.term.target.cwd ?? null
+      return [
+        { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => cwd && launchNew(cwd), disabled: !cwd },
+        { separator: true },
+        { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openPath(cwd), disabled: !cwd },
+        ...(ideName ? [{ label: t('menu.openInIde', { ide: ideName }), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openInIde(cwd), disabled: !cwd }] : []),
+        { separator: true },
+        { label: t('menu.closeTab'), icon: <X className="h-3.5 w-3.5" />, onClick: () => closeTerminal(menu.term.key) }
+      ]
+    }
     if (menu.kind === 'session') {
       const s = menu.session
       const cwd = sessionCwd(s)
@@ -673,14 +749,6 @@ export default function App(): JSX.Element {
           )}
 
           <div className="min-h-0 flex-1 overflow-y-auto">
-            {terminals.length > 0 && (
-              <LiveStrip
-                terminals={terminals}
-                activeKey={activeTermKey}
-                onActivate={activateTerminal}
-                onClose={closeTerminal}
-              />
-            )}
             {!scan ? (
               <div className="flex h-full items-center justify-center text-muted-foreground">
                 <Loader2 className="mr-2 h-5 w-5 animate-spin" /> {t('app.scanning')}
@@ -731,6 +799,15 @@ export default function App(): JSX.Element {
           onReclaim={reclaimSession}
           warmKeys={warmKeys}
           onReady={onTerminalReady}
+          projectFor={projectForTerm}
+          stateFor={stateForTerm}
+          chatMode={settings.chatMode}
+          chatInfoFor={chatInfoForTerm}
+          onContextMenu={(term, x, y) => {
+            const s = term.sessionId ? scan?.sessions.find((x2) => x2.id === term.sessionId) : null
+            if (s) setMenu({ kind: 'session', session: s, x, y })
+            else setMenu({ kind: 'terminal', term, x, y })
+          }}
         />
       )}
 

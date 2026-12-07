@@ -204,6 +204,10 @@ export function SettingsModal({
             </button>
           </div>
           {!ptyOk && <p className="mt-2 text-xs text-muted-foreground">{t('settings.ptyUnavailable')}</p>}
+          <div className="mt-3">
+            <Toggle label={t('settings.chatMode')} value={settings.chatMode} onChange={(v) => onChange({ chatMode: v })} />
+            <p className="px-1 text-xs text-muted-foreground">{t('settings.chatModeHint')}</p>
+          </div>
         </section>
 
         <MobileAccessSection />

@@ -30,6 +30,9 @@ const settings = {
     'settings.external': 'Externe',
     'settings.ptyUnavailable':
       'Terminal intégré indisponible (module natif node-pty non compilé). Installe les build tools puis lance « npm run rebuild » pour l’activer.',
+    'settings.chatMode': 'Mode chat',
+    'settings.chatModeHint':
+      'Affiche les sessions en cours comme une messagerie (pilotées via l’Agent SDK) au lieu du terminal.',
     'settings.actions': 'Actions',
     'settings.refresh': 'Rafraîchir les sessions',
     'settings.trashBtn': 'Corbeille',
@@ -67,6 +70,9 @@ const settings = {
     'settings.external': 'External',
     'settings.ptyUnavailable':
       'Integrated terminal unavailable (native node-pty module not built). Install the build tools, then run “npm run rebuild” to enable it.',
+    'settings.chatMode': 'Chat mode',
+    'settings.chatModeHint':
+      'Show running sessions as a chat (driven via the Agent SDK) instead of the terminal.',
     'settings.actions': 'Actions',
     'settings.refresh': 'Refresh sessions',
     'settings.trashBtn': 'Trash',

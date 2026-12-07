@@ -17,6 +17,8 @@ import { setCustom, setProjectHidden, getSettings, setSettings, getTerminals, se
 import { refreshTrayMenu } from './lib/tray'
 import { openExternalTerminal } from './lib/terminal'
 import { createPty, writePty, resizePty, killPty, killAllPty, ptyStatus } from './lib/pty'
+import { sessionStateSettingsPath } from './lib/sessionState'
+import { chatAvailable, chatSend, chatPermission, chatInterrupt } from './chat/desktop'
 import { detectIde, openInIde } from './lib/ide'
 import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity, generateWireguard, saveWireguardPcConfig } from './mobile'
 import type { WgOptions } from './mobile/wireguard'
@@ -160,6 +162,15 @@ export function registerIpc(): void {
     if (typeof sessionId === 'string') desktopReclaim(sessionId, { notifyPhone: true })
   })
 
+  // Interactive desktop chat (drives a session via the Agent SDK; events stream
+  // back on 'chat:event', message content comes from the transcript tail).
+  handle('chat:available', () => chatAvailable())
+  ipcMain.on('chat:send', (e, args: { sessionId: string; cwd: string | null; text: string }) => {
+    void chatSend(e.sender, args)
+  })
+  ipcMain.on('chat:permission', (_e, id: string, allow: boolean) => chatPermission(id, allow))
+  ipcMain.on('chat:interrupt', (_e, sessionId: string) => chatInterrupt(sessionId))
+
   handle('terminal:spec', (_e, target: TerminalTarget) => specFor(target))
   handle('terminal:external', (_e, target: TerminalTarget) => openExternalTerminal(specFor(target)))
 
@@ -168,10 +179,18 @@ export function registerIpc(): void {
   handle('pty:create', (e: IpcMainInvokeEvent, target: TerminalTarget, size?: { cols: number; rows: number }) => {
     const spec = specFor(target)
     const sender = e.sender
-    logger.info('pty', 'create', { kind: target.kind, cwd: spec.cwd, cmd: spec.display, size })
+    // Inject cogpit's state-detection hooks via `claude --settings <file>` so the
+    // UI can show each session's live state. Only rewrites a `claude ...` command,
+    // and is a graceful no-op when the hook assets couldn't be written.
+    const settingsFile = sessionStateSettingsPath()
+    const initialCommand =
+      settingsFile && /^claude\b/.test(spec.display)
+        ? spec.display.replace(/^claude\b/, `claude --settings "${settingsFile}"`)
+        : spec.display
+    logger.info('pty', 'create', { kind: target.kind, cwd: spec.cwd, cmd: initialCommand, size })
     const res = createPty({
       cwd: spec.cwd,
-      initialCommand: spec.display,
+      initialCommand,
       cols: size?.cols,
       rows: size?.rows,
       onData: (id, data) => {

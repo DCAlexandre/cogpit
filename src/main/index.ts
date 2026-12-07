@@ -12,6 +12,8 @@ import { getSettings } from './lib/meta'
 import { enableMobile, disableMobile, mobileBroadcast } from './mobile'
 import { setControlNotifier } from './mobile/control'
 import { setLiveDockNotifier } from './mobile/dockState'
+import { ensureSessionStateHooks, startSessionStateWatcher, stopSessionStateWatcher } from './lib/sessionState'
+import { chatCloseAll } from './chat/desktop'
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -191,6 +193,9 @@ if (!gotLock) {
     initLogger()
     logger.info('app', 'ready', { pty: ptyStatus(), claudeRoot: claudeCodeAdapter.rootDir() })
     registerIpc()
+    // Write the Claude Code hook assets before any session can launch, so the
+    // injected `--settings` in pty:create points at a real file.
+    ensureSessionStateHooks()
     createWindow()
     // Push session control handoffs (phone takes over / desktop reclaims) to the
     // renderer so it can pause or reload the matching dock tab.
@@ -200,6 +205,11 @@ if (!gotLock) {
     // Broadcast dock changes to connected phones so they can list "running on PC"
     // sessions first for quick takeover.
     setLiveDockNotifier((ids) => mobileBroadcast({ t: 'live', sessionIds: ids }))
+    // Forward live session-state changes (idle/working/waiting, from Claude Code
+    // hooks) to the renderer so the dock LEDs reflect what each session is doing.
+    startSessionStateWatcher((e) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('session:state', e)
+    })
     void createTray(appIcon(), {
       onOpen: showWindow,
       onQuit: () => {
@@ -248,6 +258,8 @@ if (!gotLock) {
       }
     }
     stopWatcher()
+    stopSessionStateWatcher()
+    chatCloseAll()
     killAllPty()
     void disableMobile()
     setTimeout(() => {

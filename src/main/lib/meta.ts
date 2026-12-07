@@ -29,6 +29,7 @@ export interface Settings {
   terminalMode: TerminalMode
   groupByProject: boolean
   confirmPermanentDelete: boolean
+  chatMode: boolean
   mobileAccess: boolean
   mobilePort: number
 }
@@ -68,6 +69,7 @@ const DEFAULT_SETTINGS: Settings = {
   terminalMode: 'integrated',
   groupByProject: true,
   confirmPermanentDelete: true,
+  chatMode: false,
   mobileAccess: false,
   mobilePort: 8790
 }

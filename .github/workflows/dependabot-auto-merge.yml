@@ -1,0 +1,43 @@
+# Auto-approve + auto-merge low-risk Dependabot PRs once the required `build`
+# check passes. Patch/minor bumps and GitHub Actions updates merge on their own;
+# majors are left for a human (the job only comments). Auto-merge still respects
+# branch protection — nothing merges until `build` is green.
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    # Only Dependabot's own PRs are eligible.
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v3
+
+      - name: Enable auto-merge for patch / minor / actions updates
+        if: >-
+          steps.meta.outputs.update-type == 'version-update:semver-patch' ||
+          steps.meta.outputs.update-type == 'version-update:semver-minor' ||
+          steps.meta.outputs.package-ecosystem == 'github_actions'
+        run: |
+          gh pr review --approve "$PR_URL"
+          gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Flag major updates for manual review
+        if: ${{ steps.meta.outputs.update-type == 'version-update:semver-major' }}
+        run: |
+          gh pr comment "$PR_URL" --body "🚧 **Major update** — \`${NAMES}\` → \`${NEW}\`. Not auto-merged: review the changelog and verify locally before merging."
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          NAMES: ${{ steps.meta.outputs.dependency-names }}
+          NEW: ${{ steps.meta.outputs.new-version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -7,6 +7,7 @@ import panel from './dict/panel'
 import modals from './dict/modals'
 import terminal from './dict/terminal'
 import mobile from './dict/mobile'
+import chat from './dict/chat'
 
 export type Locale = 'fr' | 'en'
 /** User setting: an explicit language, or follow the device. */
@@ -18,7 +19,7 @@ export interface Fragment {
   en: Record<string, string>
 }
 
-const FRAGMENTS: Fragment[] = [app, nav, list, settings, panel, modals, terminal, mobile]
+const FRAGMENTS: Fragment[] = [app, nav, list, settings, panel, modals, terminal, mobile, chat]
 const DICT: Record<Locale, Record<string, string>> = {
   fr: Object.assign({}, ...FRAGMENTS.map((f) => f.fr)),
   en: Object.assign({}, ...FRAGMENTS.map((f) => f.en))
