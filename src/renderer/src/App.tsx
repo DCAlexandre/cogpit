@@ -208,37 +208,56 @@ export default function App(): JSX.Element {
   // conversation surfaces in a scan, adopt it (promote new → resume): record the
   // sessionId and flip the target, so persistence stores the id and a later restore
   // (e.g. the renderer reloading after the PC wakes from sleep) re-runs
-  // `claude --resume <id>` instead of a blank `claude` in the folder. Matching is
-  // conservative: same cwd, created AFTER the tab opened, never a session already
-  // owned by another tab. The `key` is unchanged, so the running pty is NOT
-  // re-created — we only update metadata.
+  // `claude --resume <id>` instead of a blank `claude` in the folder. The `key` is
+  // unchanged, so the running pty is NOT re-created — we only update metadata.
+  //
+  // Matching has no pty↔session link, so it's a heuristic: same cwd, the tab opened
+  // before the conversation was born. The tie-break is the subtle part. When several
+  // blank tabs sit in the same folder (classic case: one left over from a previous
+  // run + the one you just opened), the conversation must go to the tab you actually
+  // typed in — the MOST RECENTLY opened eligible tab — not the oldest. We assign
+  // newest conversations first so each claims its closest tab, and a stale blank tab
+  // can never steal the live/working state from the tab you just started.
   useEffect(() => {
     if (!scan) return
     const cur = terminalsRef.current
-    const claimed = new Set(cur.map((term) => term.sessionId).filter(Boolean) as string[])
-    let changed = false
-    const next = cur.map((term) => {
-      if (term.sessionId || term.target.kind !== 'new' || !term.target.cwd) return term
-      const cwd = term.target.cwd
-      const since = (term.openedAt ?? 0) - 10_000 // small skew: born just after open counts
-      let best: SessionSummary | null = null
-      let bestBorn = -Infinity
-      for (const s of scan.sessions) {
-        if (s.cwd !== cwd || claimed.has(s.id)) continue
-        const born = s.createdAt ? Date.parse(s.createdAt) : NaN
-        if (!Number.isFinite(born) || born < since) continue
-        if (born > bestBorn) {
-          best = s
-          bestBorn = born
-        }
+    // Blank "new" tabs still waiting to adopt a conversation.
+    const pending = cur.filter((term) => !term.sessionId && term.target.kind === 'new' && !!term.target.cwd)
+    if (pending.length === 0) return
+
+    const owned = new Set(cur.map((term) => term.sessionId).filter(Boolean) as string[])
+    // Conversations no tab owns yet, newest first (so the newest gets first pick).
+    const fresh = scan.sessions
+      .filter((s) => !!s.cwd && !owned.has(s.id))
+      .map((s) => ({ s, born: s.createdAt ? Date.parse(s.createdAt) : NaN }))
+      .filter(({ born }) => Number.isFinite(born))
+      .sort((a, b) => b.born - a.born)
+
+    const SKEW = 10_000 // a tab opened just after the session's first line still counts
+    const adopt = new Map<string, SessionSummary>() // tab.key -> session
+    const takenTabs = new Set<string>()
+    for (const { s, born } of fresh) {
+      let pick: OpenTerminal | null = null
+      for (const term of pending) {
+        if (takenTabs.has(term.key) || term.target.cwd !== s.cwd) continue
+        const opened = term.openedAt ?? 0
+        if (opened - SKEW > born) continue // tab opened well after the session → not it
+        if (!pick || opened > (pick.openedAt ?? 0)) pick = term // most recently opened wins
       }
-      if (!best) return term
-      claimed.add(best.id)
-      changed = true
-      window.api.log('info', 'terminal', 'promote new→resume', { key: term.key, sessionId: best.id, cwd })
-      return { ...term, sessionId: best.id, title: best.displayTitle, target: { kind: 'resume' as const, session: best } }
+      if (pick) {
+        takenTabs.add(pick.key)
+        adopt.set(pick.key, s)
+      }
+    }
+    if (adopt.size === 0) return
+
+    const next = cur.map((term) => {
+      const s = adopt.get(term.key)
+      if (!s) return term
+      window.api.log('info', 'terminal', 'promote new→resume', { key: term.key, sessionId: s.id, cwd: term.target.cwd })
+      return { ...term, sessionId: s.id, title: s.displayTitle, target: { kind: 'resume' as const, session: s } }
     })
-    if (changed) setTerminals(next)
+    setTerminals(next)
   }, [scan])
 
   // Re-apply the theme when the OS scheme changes and we're following the system.
