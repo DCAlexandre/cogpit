@@ -267,8 +267,10 @@ export function TerminalDock({
 }
 
 /** Status LED coloured by the session's live state:
- *  working = amber pulse, waiting (needs you) = red pulse, idle = steady green.
- *  Unknown state (hooks not wired / not yet reported) falls back to idle green. */
+ *  working = theme-colour pulse, waiting (needs you) = red pulse, idle = steady grey.
+ *  Idle is grey (not a theme colour) so it never clashes with "working" on the green
+ *  palette, where the theme colour and the old "live" green looked alike. Unknown
+ *  state (hooks not wired / not yet reported) falls back to idle grey. */
 function StateLed({
   state,
   on,
@@ -282,7 +284,7 @@ function StateLed({
     return <span className="led led-active animate-led-pulse" title={t('dock.stateWorking')} />
   if (state === 'waiting')
     return <span className="led led-danger animate-led-pulse" title={t('dock.stateWaiting')} />
-  return <span className={cn('led led-live', on && 'animate-led-pulse')} title={t('dock.stateIdle')} />
+  return <span className={cn('led led-idle', on && 'animate-led-pulse')} title={t('dock.stateIdle')} />
 }
 
 /** Placeholder for a restored tab waiting its turn to load. No TerminalView is
