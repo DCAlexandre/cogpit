@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 
 export interface MenuItem {
@@ -17,19 +18,35 @@ interface Props {
   onClose: () => void
 }
 
-/** A right-click menu positioned at the cursor, clamped to the viewport. */
+const PAD = 8
+
+/**
+ * A right-click menu positioned at the cursor and kept fully on-screen (flips/
+ * slides off any edge, scrolls if taller than the viewport).
+ *
+ * Rendered through a portal to <body> ON PURPOSE: the app shell lives inside
+ * `#root`, which carries a CSS `zoom` at non-default UI scales. A `position:
+ * fixed` menu inside a zoomed ancestor is laid out against the zoomed box, not
+ * the real viewport, so `window.innerWidth`-based clamping drifts and the menu
+ * runs off the edge. Portaling to <body> escapes the zoom, so cursor coords,
+ * `getBoundingClientRect` and the viewport all share one coordinate space again.
+ */
 export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
+  const [ready, setReady] = useState(false)
 
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const r = el.getBoundingClientRect()
+    // Slide inward from the right/bottom edge, then guarantee a left/top margin
+    // (covers a menu wider/taller than the viewport too).
     setPos({
-      x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - r.height - 8))
+      x: Math.max(PAD, Math.min(x, window.innerWidth - r.width - PAD)),
+      y: Math.max(PAD, Math.min(y, window.innerHeight - r.height - PAD))
     })
+    setReady(true)
   }, [x, y])
 
   useEffect(() => {
@@ -40,9 +57,9 @@ export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[80]"
+      className="fixed inset-0 z-[90]"
       onClick={onClose}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -51,9 +68,9 @@ export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
     >
       <div
         ref={ref}
-        style={{ left: pos.x, top: pos.y }}
+        style={{ left: pos.x, top: pos.y, maxHeight: 'calc(100vh - 16px)', visibility: ready ? 'visible' : 'hidden' }}
         onClick={(e) => e.stopPropagation()}
-        className="panel absolute min-w-[210px] animate-fade-in overflow-hidden py-1"
+        className="panel absolute min-w-[210px] animate-fade-in overflow-y-auto overflow-x-hidden py-1"
       >
         {items.map((it, i) =>
           it.separator ? (
@@ -79,6 +96,7 @@ export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
           )
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

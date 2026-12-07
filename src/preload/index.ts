@@ -66,6 +66,14 @@ const api: CogpitApi = {
     onMaximized: (cb: (maximized: boolean) => void) => subscribe('window:maximized', cb)
   },
   onSessionsChanged: (cb: () => void) => subscribe('sessions:changed', cb),
+  onSessionState: (cb) => subscribe('session:state', cb),
+  chat: {
+    available: () => ipcRenderer.invoke('chat:available'),
+    send: (args) => ipcRenderer.send('chat:send', args),
+    permission: (id, allow) => ipcRenderer.send('chat:permission', id, allow),
+    interrupt: (sessionId) => ipcRenderer.send('chat:interrupt', sessionId)
+  },
+  onChat: (cb) => subscribe('chat:event', cb),
   mobile: {
     status: () => ipcRenderer.invoke('mobile:status'),
     enable: (port?: number) => ipcRenderer.invoke('mobile:enable', port),

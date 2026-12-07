@@ -23,7 +23,8 @@ const app = {
     'menu.deletePermanent': 'Supprimer définitivement',
     'menu.showProject': 'Afficher le projet',
     'menu.hideProject': 'Masquer le projet',
-    'menu.trashProject': 'Mettre le projet à la corbeille'
+    'menu.trashProject': 'Mettre le projet à la corbeille',
+    'menu.closeTab': "Fermer l'onglet"
   },
   en: {
     'app.booting': 'Starting Cogpit…',
@@ -47,7 +48,8 @@ const app = {
     'menu.deletePermanent': 'Delete permanently',
     'menu.showProject': 'Show project',
     'menu.hideProject': 'Hide project',
-    'menu.trashProject': 'Move project to trash'
+    'menu.trashProject': 'Move project to trash',
+    'menu.closeTab': 'Close tab'
   }
 }
 export default app
