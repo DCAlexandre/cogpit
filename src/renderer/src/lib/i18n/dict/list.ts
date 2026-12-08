@@ -15,6 +15,8 @@ const list = {
     'stats.agents': 'sous-agents',
     'stats.projects': 'projets',
     'stats.disk': 'disque',
+    'stats.tokens': 'jetons',
+    'stats.cost': 'coût est.',
     'stats.lastActivity': 'dernière activité'
   } as Record<string, string>,
   en: {
@@ -32,6 +34,8 @@ const list = {
     'stats.agents': 'sub-agents',
     'stats.projects': 'projects',
     'stats.disk': 'disk',
+    'stats.tokens': 'tokens',
+    'stats.cost': 'est. cost',
     'stats.lastActivity': 'last activity'
   } as Record<string, string>
 }

@@ -50,3 +50,24 @@ export function formatDateTime(iso: string | null): string {
     minute: '2-digit'
   })
 }
+
+/** Compact token count, localized (e.g. "1,2 M", "843 k", "512"). */
+export function formatTokens(n: number): string {
+  if (!n) return '0'
+  return new Intl.NumberFormat(DATE_LOCALE[locale], {
+    notation: 'compact',
+    maximumFractionDigits: 1
+  }).format(n)
+}
+
+/** Estimated USD cost. `null` (no priced model) renders as "—". Always shown in
+ *  US dollars (list prices are USD), with extra precision for sub-dollar amounts. */
+export function formatUsd(n: number | null): string {
+  if (n === null || Number.isNaN(n)) return '—'
+  const frac = n !== 0 && Math.abs(n) < 1 ? 4 : 2
+  const value = new Intl.NumberFormat(DATE_LOCALE[locale], {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: frac
+  }).format(n)
+  return `$${value}`
+}

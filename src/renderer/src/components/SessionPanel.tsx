@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Star, Pin, FolderOpen, Trash2, Play, Pencil, Check, X, FileText, Info, GitBranch, Code2 } from 'lucide-react'
-import type { SessionSummary } from '@shared/types'
+import { Star, Pin, FolderOpen, Trash2, Play, Pencil, Check, X, FileText, Info, GitBranch, Code2, Coins } from 'lucide-react'
+import type { SessionSummary, TokenUsage } from '@shared/types'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Badge } from './ui/badge'
 import { TranscriptView } from './TranscriptView'
 import { cn } from '@/lib/utils'
-import { formatBytes, formatDateTime } from '@/lib/format'
+import { formatBytes, formatDateTime, formatTokens, formatUsd } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 
 type Tab = 'apercu' | 'infos'
@@ -142,7 +142,7 @@ export function SessionPanel({ session, ideName, onClose, onResume, onPatch, onT
             size="icon"
             variant="ghost"
             className="h-8 w-8"
-            title={t('panel.openInIde', { name: ideName })}
+            title={t('panel.openInIde')}
             onClick={() => window.api.openInIde(session.cwd as string)}
           >
             <Code2 className="h-4 w-4" />
@@ -227,6 +227,7 @@ function DetailsTab({ session, onDelete }: { session: SessionSummary; onDelete: 
   ]
   return (
     <div className="space-y-4">
+      <UsageCard usage={session.usage} />
       <dl className="space-y-2 text-sm">
         {rows.map(([k, v]) => (
           <div key={k} className="grid grid-cols-[110px_1fr] gap-2">
@@ -245,6 +246,48 @@ function DetailsTab({ session, onDelete }: { session: SessionSummary; onDelete: 
           <Trash2 className="h-3.5 w-3.5" /> {t('panel.deletePermanently')}
         </Button>
       </div>
+    </div>
+  )
+}
+
+/** Token usage + estimated cost for a session. The cost is a list-price estimate
+ *  (see src/main/lib/pricing.ts) — surfaced with a disclaimer, never as a bill. */
+function UsageCard({ usage }: { usage: TokenUsage }): JSX.Element | null {
+  const t = useT()
+  // Older sessions (parsed before this feature, or with no assistant turns) have
+  // no usage data — don't show an all-zero card.
+  if (!usage || usage.totalTokens === 0) return null
+
+  const tokenRows: [string, number][] = [
+    [t('panel.usageInput'), usage.inputTokens],
+    [t('panel.usageOutput'), usage.outputTokens],
+    [t('panel.usageCacheRead'), usage.cacheReadTokens],
+    [t('panel.usageCacheWrite'), usage.cacheWriteTokens]
+  ]
+
+  return (
+    <div className="rounded-sm border border-primary/25 bg-background/40 p-3">
+      <div className="mb-2 flex items-center gap-1.5">
+        <Coins className="h-3.5 w-3.5 text-primary" />
+        <span className="hud-label">{t('panel.usageTitle')}</span>
+      </div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-display text-2xl text-primary phosphor tabular-nums" data-testid="session-cost">
+          {formatUsd(usage.costUsd)}
+        </span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          {t('panel.usageTotal', { count: formatTokens(usage.totalTokens) })}
+        </span>
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5">
+        {tokenRows.map(([k, v]) => (
+          <div key={k} className="flex items-baseline justify-between gap-2">
+            <dt className="truncate text-[11px] text-muted-foreground">{k}</dt>
+            <dd className="shrink-0 font-mono text-xs tabular-nums text-foreground/90">{formatTokens(v)}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-[10px] leading-relaxed text-muted-foreground/70">{t('panel.costDisclaimer')}</p>
     </div>
   )
 }
