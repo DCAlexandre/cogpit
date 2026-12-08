@@ -6,6 +6,23 @@
 
 export type TitleSource = 'aiTitle' | 'summary' | 'firstMessage' | 'none'
 
+/** Aggregated token usage for a session + an estimated list-price cost.
+ *  Mirror of the renderer shape in `src/shared/types.ts` (kept in sync by hand).
+ *  Cost is an estimate — see `src/main/lib/pricing.ts`. */
+export interface TokenUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  /** 5-minute + 1-hour cache writes combined (display only). */
+  cacheWriteTokens: number
+  /** input + output + cacheRead + cacheWrite. */
+  totalTokens: number
+  /** Estimated USD at list prices; null when no model in the session could be priced. */
+  costUsd: number | null
+  /** Distinct raw model ids seen (for display / "unpriced model" hints). */
+  models: string[]
+}
+
 /** Raw session metadata as parsed from disk (no user customisations merged in). */
 export interface ParsedSession {
   id: string
@@ -23,6 +40,8 @@ export interface ParsedSession {
   sizeBytes: number
   isAgent: boolean
   firstPrompt: string | null
+  /** Token usage + estimated cost, aggregated from the session's assistant turns. */
+  usage: TokenUsage
 }
 
 export interface ResumeSpec {

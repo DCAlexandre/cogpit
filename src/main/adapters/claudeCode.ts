@@ -3,11 +3,41 @@ import { stat } from 'fs/promises'
 import { createInterface } from 'readline'
 import { basename } from 'path'
 import { claudeProjectsDir, projectNameFromCwd } from '../lib/claudePaths'
+import { emptyBucket, summarizeUsage, type ModelUsageBucket } from '../lib/pricing'
 import type { ParsedResult, ParsedSession, ResumeSpec, SessionAdapter, TitleSource } from './types'
 
 const MAX_PROMPT_LEN = 200
 /** Upper bound on the per-session search blob (chars). Keeps the index small. */
 const MAX_SEARCH_LEN = 16000
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+/** Fold one assistant message's `usage` object into its model's running tally.
+ *  Reads only the top-level counters (not the `iterations[]` mirror, which would
+ *  double-count), and splits cache writes by TTL when the breakdown is present. */
+function accumulateUsage(byModel: Map<string, ModelUsageBucket>, msg: Record<string, unknown>): void {
+  const usage = msg.usage as Record<string, unknown> | undefined
+  if (!usage) return
+  const model = typeof msg.model === 'string' && msg.model ? msg.model : 'unknown'
+  let b = byModel.get(model)
+  if (!b) {
+    b = emptyBucket()
+    byModel.set(model, b)
+  }
+  b.inputTokens += num(usage.input_tokens)
+  b.outputTokens += num(usage.output_tokens)
+  b.cacheReadTokens += num(usage.cache_read_input_tokens)
+  const cc = usage.cache_creation as Record<string, unknown> | undefined
+  if (cc && typeof cc === 'object') {
+    b.cacheWrite5mTokens += num(cc.ephemeral_5m_input_tokens)
+    b.cacheWrite1hTokens += num(cc.ephemeral_1h_input_tokens)
+  } else {
+    // No TTL split — treat the whole cache write as a 5-minute entry.
+    b.cacheWrite5mTokens += num(usage.cache_creation_input_tokens)
+  }
+}
 
 function extractText(content: unknown): string | null {
   if (typeof content === 'string') return content
@@ -45,6 +75,7 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
   let messageCount = 0
   const searchParts: string[] = []
   let searchLen = 0
+  const usageByModel = new Map<string, ModelUsageBucket>()
 
   const rl = createInterface({
     input: createReadStream(filePath, { encoding: 'utf8' }),
@@ -93,6 +124,7 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
           searchParts.push(chunk)
           searchLen += chunk.length
         }
+        if (type === 'assistant' && msg) accumulateUsage(usageByModel, msg)
       }
     }
   } finally {
@@ -132,7 +164,8 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
     updatedAt: updatedAt ?? new Date(st.mtimeMs).toISOString(),
     sizeBytes: st.size,
     isAgent,
-    firstPrompt
+    firstPrompt,
+    usage: summarizeUsage(usageByModel)
   }
   return { session, searchText: searchParts.join(' ').toLowerCase() }
 }
