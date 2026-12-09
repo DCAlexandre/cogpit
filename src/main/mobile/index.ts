@@ -1,13 +1,15 @@
 /** Mobile bridge controller: start/stop the server, build the pairing QR, and
  *  expose status to the renderer. Pairing identity lives in userData. */
-import { app } from 'electron'
+import { app, shell } from 'electron'
 import { hostname } from 'os'
 import { join } from 'path'
+import { writeFile, mkdir } from 'fs/promises'
 import QRCode from 'qrcode'
 import { startBridge, type BridgeHandle } from './server'
 import { loadIdentity, identityBytes, rotateIdentity } from './identity'
 import { lanAddresses } from './lan'
 import { buildPairingFragment } from '../../shared/mobile/pairing'
+import { buildWgSetup, pairingUrlOverWg, type WgOptions } from './wireguard'
 import { createInteraction } from './interaction'
 import type { ServerMsg } from '../../shared/mobile/messages'
 import { logger } from '../lib/logger'
@@ -93,4 +95,64 @@ export async function rotateMobileIdentity(): Promise<MobileStatus> {
   await rotateIdentity()
   if (wasRunning) return enableMobile(port)
   return mobileStatus()
+}
+
+export interface WireguardResult {
+  endpointHost: string
+  listenPort: number
+  pcIp: string
+  phoneIp: string
+  cogpitPort: number
+  /** WireGuard config for the PC (import into the WireGuard desktop app). */
+  pcConfig: string
+  /** WireGuard config for the phone (import into the WireGuard mobile app). */
+  phoneConfig: string
+  /** data: URL — QR of the phone config, scanned by the WireGuard mobile app. */
+  phoneConfigQr: string
+  /** Cogpit pairing URL over the tunnel (dials the PC's WireGuard IP). */
+  pairingUrl: string
+  /** data: URL — QR of the pairing URL, scanned in Cogpit once the tunnel is up. */
+  pairingQr: string
+}
+
+/** Build a peer-to-peer WireGuard tunnel (keys + both configs + QR codes) plus
+ *  the Cogpit pairing URL that works over it. No account, no server. */
+export async function generateWireguard(opts: WgOptions): Promise<WireguardResult> {
+  const setup = buildWgSetup(opts)
+  const id = identityBytes(await loadIdentity())
+  const fragment = buildPairingFragment(id.pub, id.psk)
+  const cogpitPort = handle?.port ?? DEFAULT_PORT
+  const pairingUrl = pairingUrlOverWg(setup, cogpitPort, fragment)
+  const [phoneConfigQr, pairingQr] = await Promise.all([
+    QRCode.toDataURL(setup.phoneConfig, { margin: 1, width: 320 }),
+    QRCode.toDataURL(pairingUrl, { margin: 1, width: 320 })
+  ])
+  logger.info('mobile', 'wireguard setup generated', { endpoint: setup.endpointHost, port: setup.listenPort })
+  return {
+    endpointHost: setup.endpointHost,
+    listenPort: setup.listenPort,
+    pcIp: setup.pcIp,
+    phoneIp: setup.phoneIp,
+    cogpitPort,
+    pcConfig: setup.pcConfig,
+    phoneConfig: setup.phoneConfig,
+    phoneConfigQr,
+    pairingUrl,
+    pairingQr
+  }
+}
+
+/** Save the PC WireGuard config to userData and reveal it (to import into the
+ *  WireGuard desktop app). Returns the written path. */
+export async function saveWireguardPcConfig(configText: string): Promise<string> {
+  const dir = join(app.getPath('userData'), 'wireguard')
+  await mkdir(dir, { recursive: true })
+  const path = join(dir, 'cogpit-pc.conf')
+  await writeFile(path, configText, 'utf8')
+  try {
+    shell.showItemInFolder(path)
+  } catch {
+    /* headless */
+  }
+  return path
 }

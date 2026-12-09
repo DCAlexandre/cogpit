@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw, Trash2, ChevronDown, Smartphone, RotateCcw } from 'lucide-react'
-import type { AppInfo, ClaudeInfo, DisplayFont, FontScale, LanguageSetting, MobileStatus, Palette, Settings } from '@shared/types'
+import { RefreshCw, Trash2, ChevronDown, Smartphone, RotateCcw, Globe, Copy, Check, FolderDown } from 'lucide-react'
+import type { AppInfo, ClaudeInfo, DisplayFont, FontScale, LanguageSetting, MobileStatus, Palette, Settings, WireguardResult } from '@shared/types'
 import { Modal } from './ui/modal'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
@@ -212,6 +212,8 @@ export function SettingsModal({
 
         <MobileAccessSection />
 
+        <WireguardSection />
+
         <section>
           <h3 className="mb-2 font-display text-brass">{t('settings.actions')}</h3>
           <div className="flex gap-2">
@@ -345,6 +347,125 @@ function MobileAccessSection(): JSX.Element {
               <RotateCcw className="h-3 w-3" /> {t('mobile.rotate')}
             </button>
           </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function WireguardSection(): JSX.Element {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const [endpoint, setEndpoint] = useState('')
+  const [port, setPort] = useState('51820')
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<WireguardResult | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [savedPath, setSavedPath] = useState<string | null>(null)
+
+  const generate = async (): Promise<void> => {
+    setBusy(true)
+    setResult(null)
+    setSavedPath(null)
+    try {
+      const r = await window.api.mobile.wireguard.generate({
+        endpointHost: endpoint.trim(),
+        listenPort: Number(port) || 51820
+      })
+      setResult(r)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const copyPc = async (): Promise<void> => {
+    if (!result) return
+    await window.api.clipboard.write(result.pcConfig)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+  const savePc = async (): Promise<void> => {
+    if (!result) return
+    setSavedPath(await window.api.mobile.wireguard.saveConfig(result.pcConfig))
+  }
+
+  return (
+    <section>
+      <button onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-1.5 font-display text-brass">
+        <Globe className="h-4 w-4" /> {t('wg.title')}
+        <ChevronDown className={cn('ml-auto h-4 w-4 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="mt-2 space-y-3">
+          <p className="text-xs text-muted-foreground">{t('wg.desc')}</p>
+
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex-1 text-[11px] text-muted-foreground">
+              {t('wg.endpoint')}
+              <input
+                value={endpoint}
+                onChange={(e) => setEndpoint(e.target.value)}
+                placeholder="mon-ddns.exemple.com"
+                className="mt-0.5 w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
+              />
+            </label>
+            <label className="w-20 text-[11px] text-muted-foreground">
+              {t('wg.port')}
+              <input
+                value={port}
+                onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))}
+                inputMode="numeric"
+                className="mt-0.5 w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
+              />
+            </label>
+            <Button size="sm" disabled={busy || !endpoint.trim()} onClick={() => void generate()}>
+              {busy ? t('wg.generating') : t('wg.generate')}
+            </Button>
+          </div>
+
+          {result && (
+            <div className="space-y-4 rounded-md border border-border bg-background/40 p-3">
+              {/* Step 1: phone WireGuard config */}
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-brass">{t('wg.step1')}</p>
+                <p className="text-[11px] text-muted-foreground">{t('wg.step1desc')}</p>
+                <img src={result.phoneConfigQr} alt="WireGuard config QR" className="mx-auto h-44 w-44 rounded-md bg-white p-2" />
+              </div>
+
+              {/* Step 2: PC config + port-forward */}
+              <div className="space-y-1.5 border-t border-border/50 pt-3">
+                <p className="text-xs font-semibold text-brass">{t('wg.step2')}</p>
+                <p className="text-[11px] text-muted-foreground">{t('wg.step2desc')}</p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => void copyPc()}
+                    className="flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+                  >
+                    {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} {t('wg.copyconf')}
+                  </button>
+                  <button
+                    onClick={() => void savePc()}
+                    className="flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted"
+                  >
+                    <FolderDown className="h-3 w-3" /> {t('wg.saveconf')}
+                  </button>
+                </div>
+                {savedPath && <p className="break-all font-mono text-[10px] text-muted-foreground">{savedPath}</p>}
+                <p className="text-[11px] text-primary/70">
+                  {t('wg.portforward', { port: String(result.listenPort) })}
+                </p>
+              </div>
+
+              {/* Step 3: Cogpit pairing over the tunnel */}
+              <div className="space-y-1.5 border-t border-border/50 pt-3">
+                <p className="text-xs font-semibold text-brass">{t('wg.step3')}</p>
+                <p className="text-[11px] text-muted-foreground">{t('wg.step3desc')}</p>
+                <img src={result.pairingQr} alt="Cogpit pairing QR" className="mx-auto h-44 w-44 rounded-md bg-white p-2" />
+                <div className="break-all rounded bg-background/60 px-2 py-1 text-center font-mono text-[11px] text-primary">
+                  {result.pairingUrl}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </section>

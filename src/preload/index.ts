@@ -85,7 +85,12 @@ const api: CogpitApi = {
     setLiveSessions: (ids: string[]) => ipcRenderer.send('mobile:setLiveSessions', ids),
     reclaim: (sessionId: string) => ipcRenderer.send('mobile:reclaim', sessionId),
     onControl: (cb: (e: { sessionId: string; controlledBy: 'mobile' | 'desktop'; device?: string }) => void) =>
-      subscribe('mobile:control', cb)
+      subscribe('mobile:control', cb),
+    wireguard: {
+      generate: (opts: { endpointHost: string; listenPort?: number; subnet?: string }) =>
+        ipcRenderer.invoke('mobile:wgGenerate', opts),
+      saveConfig: (text: string) => ipcRenderer.invoke('mobile:wgSaveConfig', text)
+    }
   },
   log: (level, scope, msg, data) => ipcRenderer.send('log:renderer', level, scope, msg, data)
 }
