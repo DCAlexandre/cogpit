@@ -80,13 +80,20 @@ async function listProjectDirs(root: string): Promise<string[]> {
   }
 }
 
+// Agent transcripts live at `<project>/<session-id>/subagents/agent-*.jsonl`,
+// i.e. depth 2 below a project dir. Cap recursion at double that: enough slack to
+// absorb a future extra level while still bounding a pathological tree. Symlinks
+// are NOT followed (`Dirent.isDirectory()` is false for them), which also rules
+// out directory cycles — Claude Code doesn't create symlinks under its store.
+const MAX_SCAN_DEPTH = 4
+
 /**
  * Collect every session file under a project dir, recursing into subdirectories.
  * Claude Code stores sub-agent transcripts one level down, in
  * `<project>/<session-id>/subagents/agent-*.jsonl` — so a flat readdir of the
  * project dir misses them entirely (that's why the agent count read as zero).
  * `projectDir` stays the top-level encoded dir so grouping + cwd inheritance are
- * unaffected. Depth is bounded as a cheap guard against pathological trees.
+ * unaffected.
  */
 async function collectSessionFiles(
   dir: string,
@@ -95,7 +102,7 @@ async function collectSessionFiles(
   out: { filePath: string; projectDir: string }[],
   depth = 0
 ): Promise<void> {
-  if (depth > 4) return
+  if (depth > MAX_SCAN_DEPTH) return
   let entries: Dirent[]
   try {
     entries = await readdir(dir, { withFileTypes: true })
