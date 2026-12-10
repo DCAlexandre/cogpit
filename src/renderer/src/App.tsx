@@ -324,6 +324,14 @@ export default function App(): JSX.Element {
       cur ? { ...cur, sessions: cur.sessions.map((s) => (s.id === id ? { ...s, ...patch } : s)) } : cur
     )
     setSelected((cur) => (cur && cur.id === id ? { ...cur, ...patch } : cur))
+    // A rename must also follow the live session into the dock. The dock tab keeps
+    // its own title (captured at open time + persisted), so without this the tile
+    // keeps the old name after a rename while the list/panel update. See TerminalDock.
+    if (patch.displayTitle !== undefined) {
+      setTerminals((cur) =>
+        cur.map((term) => (term.sessionId === id ? { ...term, title: patch.displayTitle as string } : term))
+      )
+    }
   }, [])
 
   const removeLocally = useCallback((ids: Set<string>) => {
