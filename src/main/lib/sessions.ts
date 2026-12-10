@@ -1,7 +1,7 @@
 import { readdir, stat } from 'fs/promises'
 import { join, basename } from 'path'
 import { guessProjectLabel } from './claudePaths'
-import { createReadStream } from 'fs'
+import { createReadStream, type Dirent } from 'fs'
 import { createInterface } from 'readline'
 import type { ParsedSession, SessionAdapter } from '../adapters/types'
 import { getCached, putCached, pruneCache, flushCache } from './cache'
@@ -80,6 +80,45 @@ async function listProjectDirs(root: string): Promise<string[]> {
   }
 }
 
+// Agent transcripts live at `<project>/<session-id>/subagents/agent-*.jsonl`,
+// i.e. depth 2 below a project dir. Cap recursion at double that: enough slack to
+// absorb a future extra level while still bounding a pathological tree. Symlinks
+// are NOT followed (`Dirent.isDirectory()` is false for them), which also rules
+// out directory cycles — Claude Code doesn't create symlinks under its store.
+const MAX_SCAN_DEPTH = 4
+
+/**
+ * Collect every session file under a project dir, recursing into subdirectories.
+ * Claude Code stores sub-agent transcripts one level down, in
+ * `<project>/<session-id>/subagents/agent-*.jsonl` — so a flat readdir of the
+ * project dir misses them entirely (that's why the agent count read as zero).
+ * `projectDir` stays the top-level encoded dir so grouping + cwd inheritance are
+ * unaffected.
+ */
+async function collectSessionFiles(
+  dir: string,
+  projectDir: string,
+  isSessionFile: (name: string) => boolean,
+  out: { filePath: string; projectDir: string }[],
+  depth = 0
+): Promise<void> {
+  if (depth > MAX_SCAN_DEPTH) return
+  let entries: Dirent[]
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    const full = join(dir, e.name)
+    if (e.isDirectory()) {
+      await collectSessionFiles(full, projectDir, isSessionFile, out, depth + 1)
+    } else if (isSessionFile(e.name)) {
+      out.push({ filePath: full, projectDir })
+    }
+  }
+}
+
 export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
   const t0 = Date.now()
   await loadMeta()
@@ -88,21 +127,11 @@ export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
   const hiddenProjects = new Set(await getHiddenProjects())
   logger.debug('scan', 'start', { root, projectDirs: projectDirs.length })
 
-  // Collect every session file across every project.
+  // Collect every session file across every project, recursing into nested
+  // `<session-id>/subagents/` dirs where Claude Code keeps sub-agent transcripts.
   const files: { filePath: string; projectDir: string }[] = []
   for (const projectDir of projectDirs) {
-    const dirPath = join(root, projectDir)
-    let names: string[] = []
-    try {
-      names = await readdir(dirPath)
-    } catch {
-      continue
-    }
-    for (const name of names) {
-      if (adapter.isSessionFile(name)) {
-        files.push({ filePath: join(dirPath, name), projectDir })
-      }
-    }
+    await collectSessionFiles(join(root, projectDir), projectDir, adapter.isSessionFile, files)
   }
 
   const livePaths = new Set(files.map((f) => f.filePath))
