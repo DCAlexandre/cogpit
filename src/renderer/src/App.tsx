@@ -677,7 +677,11 @@ export default function App(): JSX.Element {
       const s = menu.session
       const cwd = sessionCwd(s)
       return [
-        { label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) },
+        // Sub-agent transcripts aren't resumable (no `claude --resume agent-*`), so
+        // offer resume only for real sessions — the agent row stays preview-only.
+        ...(s.isAgent
+          ? []
+          : [{ label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) }]),
         { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => cwd && launchNew(cwd), disabled: !cwd },
         { separator: true },
         { label: t('menu.rename'), icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => setRenaming(s) },
