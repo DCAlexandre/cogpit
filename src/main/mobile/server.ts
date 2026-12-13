@@ -179,7 +179,9 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
   async function handle(conn: Conn, msg: ClientMsg): Promise<void> {
     switch (msg.t) {
       case 'scan': {
-        const r = await scanAll(claudeCodeAdapter)
+        // Phone bridge is Claude-only for now: its file-access checks are scoped to
+        // the Claude root, so it lists just that connector's sessions.
+        const r = await scanAll([claudeCodeAdapter])
         conn.send({
           t: 'scan',
           data: { sessions: r.sessions, projects: r.projects, stats: r.stats, generatedAt: r.generatedAt }
