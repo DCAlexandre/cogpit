@@ -28,5 +28,8 @@ Thumbs.db
 *.jsonl
 .cogpit-local/
 
+# local git worktrees — isolated working copies live here; never committed
+.claude/worktrees/
+
 # throwaway mobile-companion proof-of-concept (not part of the shipped app)
 poc/
