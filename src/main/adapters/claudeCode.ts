@@ -156,12 +156,24 @@ function newSessionSpec(cwd: string): ResumeSpec {
   }
 }
 
+/** Inject Cogpit's live-state hooks into a `claude ...` launch via `--settings`.
+ *  No-op for any command that isn't the `claude` CLI. */
+function withHookSettings(displayCommand: string, settingsFile: string): string {
+  return /^claude\b/.test(displayCommand)
+    ? displayCommand.replace(/^claude\b/, `claude --settings "${settingsFile}"`)
+    : displayCommand
+}
+
 export const claudeCodeAdapter: SessionAdapter = {
   id: 'claude-code',
   label: 'Claude Code',
+  kind: 'scanner',
+  // The store dir always resolves; a missing ~/.claude just scans as empty.
+  available: () => true,
   rootDir: claudeProjectsDir,
   isSessionFile: (fileName) => /\.jsonl$/i.test(fileName),
   parse,
   resumeSpec,
-  newSessionSpec
+  newSessionSpec,
+  withHookSettings
 }

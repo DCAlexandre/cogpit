@@ -6,6 +6,17 @@
 
 export type TitleSource = 'aiTitle' | 'summary' | 'firstMessage' | 'none'
 
+/** A connector = an agent CLI (or local model) Cogpit can list sessions for.
+ *  'scanner' reads the CLI's session files; 'managed' = Cogpit owns the store. */
+export type ConnectorKind = 'scanner' | 'managed'
+
+export interface ConnectorInfo {
+  id: string
+  label: string
+  kind: ConnectorKind
+  available: boolean
+}
+
 export interface ParsedSession {
   id: string
   filePath: string
@@ -36,6 +47,8 @@ export interface SessionSummary extends ParsedSession, SessionCustom {
   /** Stable project identity = real cwd (falls back to the encoded dir). Groups
    *  sessions of the same folder even when Claude filed them under two dirs. */
   projectKey: string
+  /** Which connector (CLI) this session belongs to, e.g. "claude-code". */
+  connectorId: string
 }
 
 export interface ProjectSummary {
@@ -48,6 +61,8 @@ export interface ProjectSummary {
   lastActivity: string | null
   sizeBytes: number
   hidden: boolean
+  /** Connector ids that contributed sessions to this project (usually one). */
+  connectors: string[]
 }
 
 export interface Stats {
@@ -183,9 +198,12 @@ export interface PtyStatus {
 export interface AppInfo {
   platform: string
   version: string
+  /** Default connector id/label/root (back-compat; = the first available connector). */
   adapter: string
   adapterLabel: string
   claudeRoot: string
+  /** Every connector Cogpit knows about + whether it's usable on this machine. */
+  connectors: ConnectorInfo[]
   pty: PtyStatus
   ide: { cursor: boolean; code: boolean }
 }
@@ -194,6 +212,9 @@ export interface TerminalTarget {
   kind: 'resume' | 'new'
   session?: SessionSummary
   cwd?: string
+  /** Connector for a 'new' session; a 'resume' uses its session's connectorId.
+   *  Omitted → the default connector (keeps single-connector behaviour). */
+  connectorId?: string
 }
 
 /** A dock terminal persisted across restarts/reloads — enough to re-create it. */
