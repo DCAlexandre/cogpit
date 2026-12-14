@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'r
 import { connect, type Connection, type ConnState } from './lib/connection'
 import { targetFromUrl, type Target } from './lib/target'
 import { isNative, scanQr } from './lib/qr'
-import type { Attachment, ScanPayload } from './protocol/messages'
+import type { Attachment, ActivityStep, ScanPayload } from './protocol/messages'
 import type { SessionSummary, TranscriptMessage } from './protocol/types'
 import { buildProjectTree, type ProjectTreeNode } from './lib/projectTree'
-import { t, relTime } from './lib/i18n'
+import { t, relTime, localeTag } from './lib/i18n'
 import { Markdown } from './lib/markdown'
+import { startDictation, voiceSupported, type Dictation } from './lib/speech'
 import {
   listDevices,
   lastDevice,
@@ -19,16 +20,33 @@ import {
   loadSettings,
   saveSettings,
   applyAppearance,
+  modelId,
   type MobileSettings,
   type Palette,
   type Scale,
-  type Language
+  type Language,
+  type ChatMode,
+  type ModelChoice
 } from './lib/settings'
 
 interface PermReq {
   id: string
   tool: string
   input: unknown
+  title?: string
+  detail?: string
+}
+
+/** Claude's live activity for one user turn: the steps streamed while it works,
+ *  anchored at the message index where the turn started so it renders between the
+ *  user's question and Claude's final answer. */
+interface TurnActivity {
+  id: number
+  /** messages.length when the turn began */
+  anchor: number
+  steps: ActivityStep[]
+  startedAt: number
+  endedAt: number | null
 }
 
 /** A project and its (visible, sorted) conversations. */
@@ -144,6 +162,8 @@ export function App(): JSX.Element {
   const [messages, setMessages] = useState<TranscriptMessage[]>([])
   const [busy, setBusy] = useState(false)
   const [perm, setPerm] = useState<PermReq | null>(null)
+  // Live-activity groups (one per user turn), fed by `busy`/`activity` messages.
+  const [activities, setActivities] = useState<TurnActivity[]>([])
   // Who drives the open session: 'mobile' = us (PC paused), 'desktop' = the PC
   // reclaimed it (our next message takes control back), null = unknown/not contended.
   const [control, setControl] = useState<'mobile' | 'desktop' | null>(null)
@@ -154,6 +174,11 @@ export function App(): JSX.Element {
   const connRef = useRef<Connection | null>(null)
   const selectedRef = useRef<SessionSummary | null>(null)
   selectedRef.current = selected
+  // Live message count, so a turn can anchor its activity at the right spot even
+  // from inside the WS message closure (where `messages` would be stale).
+  const messagesRef = useRef<TranscriptMessage[]>([])
+  messagesRef.current = messages
+  const turnIdRef = useRef(0)
   // Texts we optimistically showed as our own bubble, to dedupe the tail echo.
   const pendingUserRef = useRef<string[]>([])
 
@@ -218,6 +243,35 @@ export function App(): JSX.Element {
           break
         case 'busy':
           setBusy(msg.busy)
+          if (msg.busy) {
+            // New turn → open an activity group anchored after the question.
+            setActivities((a) => [
+              ...a,
+              { id: ++turnIdRef.current, anchor: messagesRef.current.length, steps: [], startedAt: Date.now(), endedAt: null }
+            ])
+          } else {
+            // Close the open group (stamps its duration).
+            setActivities((a) => {
+              const last = a[a.length - 1]
+              if (!last || last.endedAt != null) return a
+              return [...a.slice(0, -1), { ...last, endedAt: Date.now() }]
+            })
+          }
+          break
+        case 'activity':
+          if (msg.file === selectedRef.current?.filePath) {
+            setActivities((a) => {
+              const last = a[a.length - 1]
+              if (last && last.endedAt == null) {
+                return [...a.slice(0, -1), { ...last, steps: [...last.steps, msg.step] }]
+              }
+              // A step before any open group — open one here.
+              return [
+                ...a,
+                { id: ++turnIdRef.current, anchor: messagesRef.current.length, steps: [msg.step], startedAt: Date.now(), endedAt: null }
+              ]
+            })
+          }
           break
         case 'control':
           if (msg.file === selectedRef.current?.filePath) setControl(msg.controlledBy)
@@ -226,7 +280,7 @@ export function App(): JSX.Element {
           setLiveIds(new Set(msg.sessionIds))
           break
         case 'permission':
-          setPerm({ id: msg.id, tool: msg.tool, input: msg.input })
+          setPerm({ id: msg.id, tool: msg.tool, input: msg.input, title: msg.title, detail: msg.detail })
           break
         case 'event':
           if (msg.event.kind === 'error' && msg.event.text) {
@@ -245,6 +299,7 @@ export function App(): JSX.Element {
     setBusy(false)
     setPerm(null)
     setControl(null)
+    setActivities([])
     pendingUserRef.current = []
     connRef.current?.send({ t: 'subscribe', file: s.filePath })
   }
@@ -252,21 +307,24 @@ export function App(): JSX.Element {
     connRef.current?.send({ t: 'unsubscribe' })
     setSelected(null)
     setMessages([])
+    setActivities([])
     setControl(null)
     pendingUserRef.current = []
   }
   const sendText = (text: string, attachments?: Attachment[]): void => {
     const s = selectedRef.current
     if (!s) return
+    const mode = settings.mode
+    const model = modelId(settings.model)
     if (attachments && attachments.length > 0) {
       // No optimistic bubble: the composed user turn (caption + file paths) comes
       // back on the live tail.
-      connRef.current?.send({ t: 'send', file: s.filePath, sessionId: s.id, cwd: s.cwd, text, attachments })
+      connRef.current?.send({ t: 'send', file: s.filePath, sessionId: s.id, cwd: s.cwd, text, attachments, mode, model })
       return
     }
     pendingUserRef.current.push(text.trim())
     setMessages((m) => [...m, { role: 'user', text, timestamp: null, tools: [] }])
-    connRef.current?.send({ t: 'send', file: s.filePath, sessionId: s.id, cwd: s.cwd, text })
+    connRef.current?.send({ t: 'send', file: s.filePath, sessionId: s.id, cwd: s.cwd, text, mode, model })
   }
   const answerPerm = (allow: boolean): void => {
     if (perm) connRef.current?.send({ t: 'permission', id: perm.id, allow })
@@ -403,10 +461,15 @@ export function App(): JSX.Element {
         <Chat
           session={selected}
           messages={messages}
+          activities={activities}
           interactive={interactive}
           busy={busy}
           perm={perm}
           control={control}
+          mode={settings.mode}
+          model={settings.model}
+          onMode={(m) => changeSettings({ mode: m })}
+          onModel={(m) => changeSettings({ model: m })}
           onSend={sendText}
           onPerm={answerPerm}
         />
@@ -1054,19 +1117,29 @@ function Empty({ children }: { children: ReactNode }): JSX.Element {
 function Chat({
   session,
   messages,
+  activities,
   interactive,
   busy,
   perm,
   control,
+  mode,
+  model,
+  onMode,
+  onModel,
   onSend,
   onPerm
 }: {
   session: SessionSummary
   messages: TranscriptMessage[]
+  activities: TurnActivity[]
   interactive: boolean
   busy: boolean
   perm: PermReq | null
   control: 'mobile' | 'desktop' | null
+  mode: ChatMode
+  model: ModelChoice
+  onMode: (m: ChatMode) => void
+  onModel: (m: ModelChoice) => void
   onSend: (text: string, attachments?: Attachment[]) => void
   onPerm: (allow: boolean) => void
 }): JSX.Element {
@@ -1075,11 +1148,30 @@ function Chat({
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [attachErr, setAttachErr] = useState('')
   const [sending, setSending] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [micErr, setMicErr] = useState('')
+  const [now, setNow] = useState(() => Date.now())
   const fileRef = useRef<HTMLInputElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
+  const dictationRef = useRef<Dictation | null>(null)
+  const micBaseRef = useRef('')
+
+  const stepCount = activities.reduce((n, a) => n + a.steps.length, 0)
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages.length, busy, perm])
+  }, [messages.length, busy, perm, stepCount, activities.length])
+
+  // Tick a 1s clock while a turn is live, so the activity card's timer advances.
+  const anyLive = activities.some((a) => a.endedAt == null)
+  useEffect(() => {
+    if (!anyLive) return
+    setNow(Date.now())
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [anyLive])
+
+  // Stop any in-flight dictation when the chat unmounts.
+  useEffect(() => () => dictationRef.current?.stop(), [])
 
   // Clear the "sending" hint as soon as the PC starts responding or a turn lands.
   useEffect(() => {
@@ -1114,6 +1206,32 @@ function Chat({
   }
   const removeAttachment = (i: number): void => setAttachments((cur) => cur.filter((_, j) => j !== i))
 
+  const toggleMic = async (): Promise<void> => {
+    if (listening) {
+      dictationRef.current?.stop()
+      return
+    }
+    setMicErr('')
+    micBaseRef.current = draft
+    setListening(true)
+    try {
+      dictationRef.current = await startDictation({
+        lang: localeTag(),
+        onPartial: (txt) => setDraft(joinDraft(micBaseRef.current, txt)),
+        onFinal: (txt) => setDraft(joinDraft(micBaseRef.current, txt)),
+        onEnd: () => {
+          setListening(false)
+          dictationRef.current = null
+        },
+        onError: (code) =>
+          setMicErr(code === 'denied' ? t('mic.denied') : code === 'unsupported' ? t('mic.unsupported') : t('mic.error'))
+      })
+    } catch {
+      setListening(false)
+      setMicErr(t('mic.error'))
+    }
+  }
+
   const submit = (): void => {
     const text = draft.trim()
     if (!text && attachments.length === 0) return
@@ -1131,21 +1249,17 @@ function Chat({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-        {messages
-          .map((m) => ({ ...m, text: cleanText(m.text) }))
-          .filter((m) => m.text.trim() !== '' || m.tools.length > 0)
-          .map((m, i) => (
-            <Bubble key={i} m={m} />
-          ))}
-        {busy && (
-          <div className="bubble bubble-assistant text-sm" style={{ color: 'hsl(var(--muted))' }}>
-            {t('chat.thinking')}
-          </div>
-        )}
+        <Timeline messages={messages} activities={activities} now={now} />
         {perm && (
           <div className="self-start rounded-xl border p-3 text-sm" style={{ borderColor: 'hsl(var(--primary) / 0.5)', background: 'hsl(var(--panel))' }}>
-            <div className="mb-2">
-              {t('perm.title')} <span className="chip">⚙ {perm.tool}</span>
+            <div className="mb-1.5">{perm.title || t('perm.title')}</div>
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              <span className="chip">⚙ {perm.tool}</span>
+              {perm.detail && (
+                <span className="truncate text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+                  {perm.detail}
+                </span>
+              )}
             </div>
             <div className="flex gap-2">
               <button onClick={() => onPerm(true)} className="flex-1 rounded-md px-3 py-1.5 font-medium" style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}>
@@ -1182,6 +1296,15 @@ function Chat({
           className="border-t"
           style={{ borderColor: 'hsl(var(--border) / 0.5)', background: 'hsl(var(--panel))', paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}
         >
+          <div className="flex items-center gap-2 px-2 pt-2">
+            <ModeToggle mode={mode} onMode={onMode} />
+            <ModelSelect model={model} onModel={onModel} />
+            {micErr && (
+              <span className="ml-auto truncate text-[10px]" style={{ color: 'hsl(var(--primary))' }}>
+                {micErr}
+              </span>
+            )}
+          </div>
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5 px-2 pt-2">
               {attachments.map((a, i) => (
@@ -1195,9 +1318,9 @@ function Chat({
               ))}
             </div>
           )}
-          {(sending || attachErr) && (
+          {(sending || attachErr || listening) && (
             <div className="px-3 pt-1.5 text-[11px]" style={{ color: attachErr ? 'hsl(var(--primary))' : 'hsl(var(--muted))' }}>
-              {attachErr || t('attach.sending')}
+              {attachErr || (listening ? t('mic.listening') : t('attach.sending'))}
             </div>
           )}
           <div className="flex items-end gap-2 p-2">
@@ -1211,6 +1334,21 @@ function Chat({
             >
               <PaperclipIcon />
             </button>
+            {voiceSupported() && (
+              <button
+                onClick={() => void toggleMic()}
+                aria-label={listening ? t('mic.stop') : t('mic.start')}
+                title={listening ? t('mic.stop') : t('mic.start')}
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border active:opacity-60 ${listening ? 'animate-pulse' : ''}`}
+                style={
+                  listening
+                    ? { borderColor: 'hsl(var(--primary))', background: 'hsl(var(--primary) / 0.18)', color: 'hsl(var(--primary))' }
+                    : { borderColor: 'hsl(var(--border))', color: 'hsl(var(--primary))' }
+                }
+              >
+                <MicIcon />
+              </button>
+            )}
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -1236,6 +1374,181 @@ function Chat({
         </div>
       )}
     </div>
+  )
+}
+
+/** Append dictated text onto whatever was typed before dictation started. */
+function joinDraft(base: string, add: string): string {
+  const b = base.trim()
+  return b ? `${b} ${add}` : add
+}
+
+function fmtElapsed(s: number): string {
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return `${m}m${(s % 60).toString().padStart(2, '0')}s`
+}
+
+function stepText(s: ActivityStep): string {
+  return s.kind === 'thinking' ? t('activity.thinking') : s.label
+}
+
+/** The chat body: real messages interleaved with each turn's activity card,
+ *  anchored so a turn's activity sits between its question and its answer. */
+function Timeline({
+  messages,
+  activities,
+  now
+}: {
+  messages: TranscriptMessage[]
+  activities: TurnActivity[]
+  now: number
+}): JSX.Element {
+  const cleaned = messages.map((m) => ({ ...m, text: cleanText(m.text) }))
+  const byAnchor = new Map<number, TurnActivity[]>()
+  for (const a of activities) {
+    const arr = byAnchor.get(a.anchor)
+    if (arr) arr.push(a)
+    else byAnchor.set(a.anchor, [a])
+  }
+  const items: ReactNode[] = []
+  for (let i = 0; i <= cleaned.length; i++) {
+    for (const a of byAnchor.get(i) ?? []) {
+      // A finished turn that did no tool work (plain text answer) needs no card.
+      if (a.endedAt != null && a.steps.length === 0) continue
+      items.push(<ActivityCard key={`a${a.id}`} act={a} now={now} />)
+    }
+    if (i < cleaned.length) {
+      const m = cleaned[i]
+      // Tool-only steps (no prose) are represented by the activity card now, so
+      // keep the chat to question → activity → answer instead of a chip per call.
+      if (m.text.trim() !== '') items.push(<Bubble key={`m${i}`} m={m} />)
+    }
+  }
+  return <>{items}</>
+}
+
+/** Live/collapsed card for one turn's activity: a running clock, the last action,
+ *  and an expandable full history of what Claude did. */
+function ActivityCard({ act, now }: { act: TurnActivity; now: number }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const live = act.endedAt == null
+  const elapsed = Math.max(0, Math.floor(((live ? now : (act.endedAt as number)) - act.startedAt) / 1000))
+  const last = act.steps[act.steps.length - 1]
+  const n = act.steps.length
+  return (
+    <div
+      className="w-full max-w-[92%] self-start rounded-xl border p-2.5 text-sm"
+      style={{ borderColor: 'hsl(var(--primary) / 0.35)', background: 'hsl(var(--panel))' }}
+    >
+      <div className="flex items-center gap-2">
+        {live ? <span className="spinner-sm shrink-0" /> : <span className="shrink-0" style={{ color: 'hsl(var(--primary))' }}>✓</span>}
+        <span className="min-w-0 flex-1 truncate tracking-wide" style={{ color: 'hsl(var(--primary))' }}>
+          {t('activity.working')}
+        </span>
+        <span className="shrink-0 font-mono text-[11px] tabular-nums" style={{ color: 'hsl(var(--muted))' }}>
+          {fmtElapsed(elapsed)}
+        </span>
+      </div>
+      {live && (
+        <div className="mt-1 truncate text-[12px]" style={{ color: 'hsl(var(--muted))' }}>
+          {last ? stepText(last) : t('activity.starting')}
+        </div>
+      )}
+      {n > 0 && (
+        <button
+          onClick={() => setOpen((o) => !o)}
+          className="mt-1.5 text-[11px] underline active:opacity-70"
+          style={{ color: 'hsl(var(--muted))' }}
+        >
+          {n} {n === 1 ? t('activity.action') : t('activity.actions')} · {open ? t('activity.hide') : t('activity.show')}
+        </button>
+      )}
+      {open && (
+        <ol className="mt-1.5 flex flex-col gap-1">
+          {act.steps.map((s, i) => (
+            <li key={i} className="flex items-start gap-1.5 text-[12px]">
+              <span className="shrink-0" style={{ color: 'hsl(var(--primary) / 0.7)' }}>
+                {s.kind === 'thinking' ? '✦' : '⚙'}
+              </span>
+              <span className="min-w-0">
+                <span className="break-words">{stepText(s)}</span>
+                {s.detail && s.detail !== s.label && (
+                  <span className="block truncate text-[11px]" style={{ color: 'hsl(var(--muted) / 0.8)' }}>
+                    {s.detail}
+                  </span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+function ModeToggle({ mode, onMode }: { mode: ChatMode; onMode: (m: ChatMode) => void }): JSX.Element {
+  const opts: ChatMode[] = ['auto', 'manual']
+  return (
+    <div className="flex items-center overflow-hidden rounded-full border" style={{ borderColor: 'hsl(var(--border))' }}>
+      {opts.map((o) => {
+        const on = o === mode
+        return (
+          <button
+            key={o}
+            onClick={() => onMode(o)}
+            title={o === 'auto' ? t('mode.autoHint') : t('mode.manualHint')}
+            className="px-2.5 py-1 text-[11px] active:opacity-70"
+            style={on ? { background: 'hsl(var(--primary) / 0.18)', color: 'hsl(var(--primary))' } : { color: 'hsl(var(--muted))' }}
+          >
+            {o === 'auto' ? `⚙ ${t('mode.auto')}` : t('mode.manual')}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function ModelSelect({ model, onModel }: { model: ModelChoice; onModel: (m: ModelChoice) => void }): JSX.Element {
+  return (
+    <label
+      className="flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px]"
+      style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--muted))' }}
+    >
+      <span aria-hidden>🧠</span>
+      <select
+        value={model}
+        onChange={(e) => onModel(e.target.value as ModelChoice)}
+        aria-label={t('opt.model')}
+        className="bg-transparent text-[11px] outline-none"
+        style={{ color: 'hsl(var(--fg))' }}
+      >
+        <option value="default">{t('model.default')}</option>
+        <option value="opus">{t('model.opus')}</option>
+        <option value="sonnet">{t('model.sonnet')}</option>
+        <option value="haiku">{t('model.haiku')}</option>
+      </select>
+    </label>
+  )
+}
+
+function MicIcon(): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </svg>
   )
 }
 

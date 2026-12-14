@@ -40,4 +40,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Voice dictation in the composer (Web Speech API in the WebView, or the
+         @capacitor-community/speech-recognition native plugin once installed). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 </manifest>

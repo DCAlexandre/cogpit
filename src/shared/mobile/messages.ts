@@ -21,6 +21,32 @@ export interface Attachment {
   dataB64: string
 }
 
+/**
+ * How tool permissions are handled while the phone drives a session:
+ *  - 'auto'   → Claude Code's own `auto` permission mode: a classifier approves
+ *               or denies each call honouring the project/user settings
+ *               (`.claude/settings*.json`, project over user — like the desktop),
+ *               and only the genuinely-ambiguous / destructive calls still prompt
+ *               the phone. The default — no more tapping "Allow" fifteen times.
+ *  - 'manual' → the SDK `default` mode: anything not already allowed by settings
+ *               prompts the phone with an Allow / Deny card.
+ */
+export type ChatMode = 'auto' | 'manual'
+
+/** One step of Claude's live activity during a turn (tool call or thinking),
+ *  streamed so the phone can show "what it's doing" instead of a dumb spinner. */
+export interface ActivityStep {
+  /** monotonically increasing index within the current turn */
+  seq: number
+  kind: 'thinking' | 'tool' | 'text'
+  /** short human label, e.g. "Read package.json" or "Réflexion…" */
+  label: string
+  /** tool name when kind === 'tool' */
+  tool?: string
+  /** optional one-line detail (bash command, file path, grep pattern…) */
+  detail?: string
+}
+
 /** Phone -> PC. */
 export type ClientMsg =
   | { t: 'scan' }
@@ -29,7 +55,18 @@ export type ClientMsg =
   | { t: 'unsubscribe' }
   // interaction (best-effort, Agent SDK). `attachments` are written to a temp
   // folder on the PC and their paths handed to Claude (which reads images/files).
-  | { t: 'send'; file: string; sessionId: string; cwd: string | null; text: string; attachments?: Attachment[] }
+  // `mode` picks the permission behaviour (defaults to 'auto'); `model` overrides
+  // the model for this turn (null/undefined = the session's default model).
+  | {
+      t: 'send'
+      file: string
+      sessionId: string
+      cwd: string | null
+      text: string
+      attachments?: Attachment[]
+      mode?: ChatMode
+      model?: string | null
+    }
   | { t: 'permission'; id: string; allow: boolean }
   | { t: 'interrupt' }
 
@@ -51,7 +88,11 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   // interaction
   | { t: 'event'; event: AgentEvent }
-  | { t: 'permission'; id: string; tool: string; input: unknown }
+  // a live-activity step for the turn in flight on `file` (tool call / thinking)
+  | { t: 'activity'; file: string; step: ActivityStep }
+  // `title`/`detail` are human-readable prompt text from the SDK when available
+  // (e.g. "Claude wants to read foo.txt"); `tool`/`input` are kept for fallback.
+  | { t: 'permission'; id: string; tool: string; input: unknown; title?: string; detail?: string }
   | { t: 'busy'; busy: boolean }
   // control handoff: 'mobile' = this phone took the session over (desktop tab
   // paused); 'desktop' = the PC reclaimed it (phone goes read-only until it
