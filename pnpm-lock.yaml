@@ -115,6 +115,9 @@ importers:
 
   mobile:
     dependencies:
+      '@capacitor-community/speech-recognition':
+        specifier: ^6.0.1
+        version: 6.0.1(@capacitor/core@6.2.2)
       '@capacitor-mlkit/barcode-scanning':
         specifier: ^6.0.0
         version: 6.2.0(@capacitor/core@6.2.2)
@@ -348,6 +351,11 @@ packages:
   '@babel/types@7.29.8':
     resolution: {integrity: sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg==}
     engines: {node: '>=6.9.0'}
+
+  '@capacitor-community/speech-recognition@6.0.1':
+    resolution: {integrity: sha512-/SBP+AbW9k9AWv8UEhPoIy10DvRIJV490oPswSwmY7bQdl43XYSZAG3iIABU6CfPRm0PZoIyeSco34J8vaqf2w==}
+    peerDependencies:
+      '@capacitor/core': ^6.0.0
 
   '@capacitor-mlkit/barcode-scanning@6.2.0':
     resolution: {integrity: sha512-XnnErDabpCUty9flugqB646ERejCxrtKcKOJrdoh9ZVLTQXUnyjxUDWOlqHVxrBHy+e86ZgpZX7D5zcaNvS0lQ==}
@@ -3762,6 +3770,10 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
+
+  '@capacitor-community/speech-recognition@6.0.1(@capacitor/core@6.2.2)':
+    dependencies:
+      '@capacitor/core': 6.2.2
 
   '@capacitor-mlkit/barcode-scanning@6.2.0(@capacitor/core@6.2.2)':
     dependencies:

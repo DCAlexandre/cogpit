@@ -15,12 +15,34 @@ export interface Attachment {
   dataB64: string
 }
 
+/** 'auto' = Claude Code's auto permission mode (settings-aware, rarely prompts);
+ *  'manual' = ask the phone before every not-pre-approved tool. */
+export type ChatMode = 'auto' | 'manual'
+
+/** One step of Claude's live activity during a turn (tool call or thinking). */
+export interface ActivityStep {
+  seq: number
+  kind: 'thinking' | 'tool' | 'text'
+  label: string
+  tool?: string
+  detail?: string
+}
+
 export type ClientMsg =
   | { t: 'scan' }
   | { t: 'transcript'; file: string }
   | { t: 'subscribe'; file: string }
   | { t: 'unsubscribe' }
-  | { t: 'send'; file: string; sessionId: string; cwd: string | null; text: string; attachments?: Attachment[] }
+  | {
+      t: 'send'
+      file: string
+      sessionId: string
+      cwd: string | null
+      text: string
+      attachments?: Attachment[]
+      mode?: ChatMode
+      model?: string | null
+    }
   | { t: 'permission'; id: string; allow: boolean }
   | { t: 'interrupt' }
 
@@ -39,7 +61,8 @@ export type ServerMsg =
   | { t: 'sessions-changed' }
   | { t: 'error'; message: string }
   | { t: 'event'; event: AgentEvent }
-  | { t: 'permission'; id: string; tool: string; input: unknown }
+  | { t: 'activity'; file: string; step: ActivityStep }
+  | { t: 'permission'; id: string; tool: string; input: unknown; title?: string; detail?: string }
   | { t: 'busy'; busy: boolean }
   | { t: 'control'; file: string; controlledBy: 'mobile' | 'desktop' }
   | { t: 'live'; sessionIds: string[] }

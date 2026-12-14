@@ -14,7 +14,7 @@ import { writeFile, mkdir } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { InteractionEngine, Conn } from './server'
-import type { Attachment } from '../../shared/mobile/messages'
+import type { Attachment, ActivityStep, ChatMode } from '../../shared/mobile/messages'
 import { resolveClaude } from './claudeBin'
 import { isDockLive } from './dockState'
 import { controllerConnId, mobileTakeControl, releaseByConn } from './control'
@@ -61,6 +61,57 @@ function composePrompt(text: string, paths: string[]): string {
   return `${header}[Pièces jointes envoyées depuis le mobile — lis-les]\n${list}`
 }
 
+function baseName(p: string): string {
+  const s = String(p).replace(/[\\/]+$/, '')
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'))
+  return i >= 0 ? s.slice(i + 1) : s
+}
+
+/** Concise, human label + optional detail for a tool call, for the live
+ *  activity feed on the phone. Tool/file names are code identifiers, shown as-is
+ *  (not localized); the phone only localizes the generic "thinking" step. */
+function toolLabel(name: string, input: Record<string, unknown>): { label: string; detail?: string } {
+  const s = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
+  switch (name) {
+    case 'Read':
+    case 'Edit':
+    case 'Write':
+    case 'NotebookEdit': {
+      const p = s(input.file_path ?? input.notebook_path ?? input.path)
+      return p ? { label: `${name} ${baseName(p)}`, detail: p } : { label: name }
+    }
+    case 'Bash': {
+      const cmd = s(input.command).replace(/\s+/g, ' ').trim()
+      return { label: cmd ? `Bash: ${cmd.slice(0, 60)}` : 'Bash', detail: cmd || undefined }
+    }
+    case 'Grep': {
+      const pat = s(input.pattern)
+      return { label: pat ? `Grep ${pat.slice(0, 40)}` : 'Grep', detail: pat || undefined }
+    }
+    case 'Glob': {
+      const pat = s(input.pattern)
+      return { label: pat ? `Glob ${pat.slice(0, 40)}` : 'Glob', detail: pat || undefined }
+    }
+    case 'Task': {
+      const d = s(input.description)
+      return { label: d ? `Agent: ${d.slice(0, 50)}` : 'Agent', detail: s(input.subagent_type) || undefined }
+    }
+    case 'WebFetch': {
+      const u = s(input.url)
+      return { label: u ? `WebFetch ${baseName(u)}` : 'WebFetch', detail: u || undefined }
+    }
+    case 'WebSearch': {
+      const q = s(input.query)
+      return { label: q ? `WebSearch ${q.slice(0, 40)}` : 'WebSearch', detail: q || undefined }
+    }
+    default: {
+      // mcp__server__tool → "server · tool"
+      if (name.startsWith('mcp__')) return { label: name.slice(5).split('__').join(' · ') }
+      return { label: name }
+    }
+  }
+}
+
 interface ConnState {
   ac: AbortController | null
   perms: Map<string, (allow: boolean) => void>
@@ -96,7 +147,15 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
 
   async function run(
     conn: Conn,
-    args: { file: string; sessionId: string; cwd: string | null; text: string; attachments?: Attachment[] }
+    args: {
+      file: string
+      sessionId: string
+      cwd: string | null
+      text: string
+      attachments?: Attachment[]
+      mode?: ChatMode
+      model?: string | null
+    }
   ): Promise<void> {
     // A desktop dock tab is open for this session → TAKE IT OVER (pause the PC
     // tab) instead of refusing, unless another phone already controls it. The
@@ -134,14 +193,32 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
     conn.send({ t: 'busy', busy: true })
     st.ac = new AbortController()
 
-    const canUseTool = async (toolName: string, input: Record<string, unknown>): Promise<any> => {
+    // Only 'ask'-undecided / destructive calls reach here in auto mode (the SDK
+    // classifier + settings rules decide the rest); in manual mode every
+    // not-pre-approved tool does. `opts` carries the SDK's own prompt text.
+    const canUseTool = async (
+      toolName: string,
+      input: Record<string, unknown>,
+      opts?: { title?: string; description?: string }
+    ): Promise<any> => {
       const id = `p${++st.seq}`
-      conn.send({ t: 'permission', id, tool: toolName, input })
+      conn.send({ t: 'permission', id, tool: toolName, input, title: opts?.title, detail: opts?.description })
       const allow = await new Promise<boolean>((resolve) => st.perms.set(id, resolve))
       st.perms.delete(id)
       return allow
         ? { behavior: 'allow', updatedInput: input }
         : { behavior: 'deny', message: 'Refusé depuis le mobile' }
+    }
+
+    // Live activity for this turn: one step per tool call (deduped by block id)
+    // and a single "thinking" marker per reasoning burst, so the phone can show
+    // what Claude is doing with a running clock instead of a dumb spinner.
+    let stepSeq = 0
+    const seenTool = new Set<string>()
+    let lastKind: ActivityStep['kind'] | null = null
+    const emitActivity = (step: Omit<ActivityStep, 'seq'>): void => {
+      conn.send({ t: 'activity', file: args.file, step: { seq: stepSeq++, ...step } })
+      lastKind = step.kind
     }
 
     try {
@@ -158,14 +235,37 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
           cwd: args.cwd ?? undefined,
           canUseTool,
           abortController: st.ac,
-          pathToClaudeCodeExecutable: claude.path ?? undefined
+          pathToClaudeCodeExecutable: claude.path ?? undefined,
+          // Load the same settings the desktop does (project over user), so the
+          // auto classifier honours the project/user allow/deny/ask rules.
+          settingSources: ['user', 'project', 'local'],
+          // 'auto' = classifier + settings, only ambiguous/destructive calls
+          // prompt the phone; 'manual' = prompt for everything not pre-approved.
+          permissionMode: args.mode === 'manual' ? 'default' : 'auto',
+          model: args.model ?? undefined
         }
       })
       for await (const msg of q as AsyncIterable<any>) {
         if (st.ac?.signal.aborted) break
         if (msg?.type === 'result') break
-        if (msg?.type === 'assistant' && msg.message?.error) {
-          conn.send({ t: 'event', event: { kind: 'error', text: `Erreur Claude : ${msg.message.error}` } })
+        if (msg?.type === 'assistant') {
+          const content = msg.message?.content
+          if (Array.isArray(content)) {
+            for (const block of content) {
+              if (block?.type === 'tool_use' && typeof block.name === 'string') {
+                const key = String(block.id ?? `${block.name}:${stepSeq}`)
+                if (seenTool.has(key)) continue
+                seenTool.add(key)
+                const { label, detail } = toolLabel(block.name, (block.input ?? {}) as Record<string, unknown>)
+                emitActivity({ kind: 'tool', label, tool: block.name, detail })
+              } else if (block?.type === 'thinking' && lastKind !== 'thinking') {
+                emitActivity({ kind: 'thinking', label: 'thinking' })
+              }
+            }
+          }
+          if (msg.message?.error) {
+            conn.send({ t: 'event', event: { kind: 'error', text: `Erreur Claude : ${msg.message.error}` } })
+          }
         }
       }
     } catch (e) {
@@ -181,7 +281,15 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
 
   return {
     send(a) {
-      void run(a.conn, { file: a.file, sessionId: a.sessionId, cwd: a.cwd, text: a.text, attachments: a.attachments })
+      void run(a.conn, {
+        file: a.file,
+        sessionId: a.sessionId,
+        cwd: a.cwd,
+        text: a.text,
+        attachments: a.attachments,
+        mode: a.mode,
+        model: a.model
+      })
     },
     permission(conn, id, allow) {
       stateFor(conn).perms.get(id)?.(allow)

@@ -77,7 +77,30 @@ const fr: Dict = {
   'perm.title': 'Autoriser cet outil ?',
   'perm.allow': 'Autoriser',
   'perm.deny': 'Refuser',
-  'secure.badge': 'chiffré E2E'
+  'secure.badge': 'chiffré E2E',
+  'opt.mode': 'Mode',
+  'mode.auto': 'Auto',
+  'mode.manual': 'Manuel',
+  'mode.autoHint': 'Claude agit seul (selon tes réglages projet/user). Les actions sensibles demandent quand même.',
+  'mode.manualHint': 'Demande avant chaque outil non pré-autorisé.',
+  'opt.model': 'Modèle',
+  'model.default': 'Défaut',
+  'model.opus': 'Opus',
+  'model.sonnet': 'Sonnet',
+  'model.haiku': 'Haiku',
+  'mic.start': 'Dicter',
+  'mic.stop': 'Arrêter',
+  'mic.listening': 'À l’écoute…',
+  'mic.denied': 'Accès micro refusé',
+  'mic.unsupported': 'Dictée vocale non disponible sur cet appareil',
+  'mic.error': 'Erreur de dictée vocale',
+  'activity.thinking': 'Réflexion…',
+  'activity.working': 'Claude travaille',
+  'activity.starting': 'Démarrage…',
+  'activity.action': 'action',
+  'activity.actions': 'actions',
+  'activity.show': 'Voir le détail',
+  'activity.hide': 'Masquer le détail'
 }
 
 const en: Dict = {
@@ -152,7 +175,30 @@ const en: Dict = {
   'perm.title': 'Allow this tool?',
   'perm.allow': 'Allow',
   'perm.deny': 'Deny',
-  'secure.badge': 'E2E encrypted'
+  'secure.badge': 'E2E encrypted',
+  'opt.mode': 'Mode',
+  'mode.auto': 'Auto',
+  'mode.manual': 'Manual',
+  'mode.autoHint': 'Claude acts on its own (per your project/user settings). Sensitive actions still ask.',
+  'mode.manualHint': 'Ask before every tool that isn’t pre-approved.',
+  'opt.model': 'Model',
+  'model.default': 'Default',
+  'model.opus': 'Opus',
+  'model.sonnet': 'Sonnet',
+  'model.haiku': 'Haiku',
+  'mic.start': 'Dictate',
+  'mic.stop': 'Stop',
+  'mic.listening': 'Listening…',
+  'mic.denied': 'Microphone access denied',
+  'mic.unsupported': 'Voice dictation unavailable on this device',
+  'mic.error': 'Voice dictation error',
+  'activity.thinking': 'Thinking…',
+  'activity.working': 'Claude is working',
+  'activity.starting': 'Starting…',
+  'activity.action': 'action',
+  'activity.actions': 'actions',
+  'activity.show': 'Show details',
+  'activity.hide': 'Hide details'
 }
 
 function resolveLocale(): 'fr' | 'en' {
@@ -166,6 +212,11 @@ const DICT = locale === 'fr' ? fr : en
 
 export function t(key: string): string {
   return DICT[key] ?? en[key] ?? key
+}
+
+/** BCP-47 tag for the active locale, for speech recognition. */
+export function localeTag(): string {
+  return locale === 'fr' ? 'fr-FR' : 'en-US'
 }
 
 export function relTime(iso: string | null): string {
