@@ -6,6 +6,23 @@
 
 export type TitleSource = 'aiTitle' | 'summary' | 'firstMessage' | 'none'
 
+/** Aggregated token usage for a session + an estimated list-price cost.
+ *  Mirror of the renderer shape in `src/shared/types.ts` (kept in sync by hand).
+ *  Cost is an estimate — see `src/main/lib/pricing.ts`. */
+export interface TokenUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  /** 5-minute + 1-hour cache writes combined (display only). */
+  cacheWriteTokens: number
+  /** input + output + cacheRead + cacheWrite. */
+  totalTokens: number
+  /** Estimated USD at list prices; null when no model in the session could be priced. */
+  costUsd: number | null
+  /** Distinct raw model ids seen (for display / "unpriced model" hints). */
+  models: string[]
+}
+
 /** Raw session metadata as parsed from disk (no user customisations merged in). */
 export interface ParsedSession {
   id: string
@@ -23,6 +40,8 @@ export interface ParsedSession {
   sizeBytes: number
   isAgent: boolean
   firstPrompt: string | null
+  /** Token usage + estimated cost, aggregated from the session's assistant turns. */
+  usage: TokenUsage
 }
 
 export interface ResumeSpec {
@@ -44,12 +63,25 @@ export interface ParsedResult {
   searchText: string
 }
 
+/** How a connector produces sessions:
+ *  - 'scanner' reads an external CLI's session files off disk and resumes via that
+ *    CLI's command (Claude Code, and later Codex / Gemini).
+ *  - 'managed' means Cogpit owns the session store and runs the loop itself — for a
+ *    CLI/model with no on-disk session history (e.g. a local Ollama model). */
+export type ConnectorKind = 'scanner' | 'managed'
+
 export interface SessionAdapter {
   /** Stable identifier, e.g. "claude-code". */
   id: string
   /** Human label, e.g. "Claude Code". */
   label: string
-  /** Absolute path to the directory that holds this CLI's session files. */
+  /** Scanner (reads a CLI's files) vs managed (Cogpit owns the store). */
+  kind: ConnectorKind
+  /** Whether this connector is usable on this machine right now (CLI installed /
+   *  configured). Only available connectors are scanned and offered in the UI. */
+  available(): boolean
+  /** Absolute path to the directory that holds this CLI's session files.
+   *  Managed connectors return Cogpit's own per-connector store dir. */
   rootDir(): string
   /** True when the given file name is a session this adapter understands. */
   isSessionFile(fileName: string): boolean
@@ -59,4 +91,8 @@ export interface SessionAdapter {
   resumeSpec(session: ParsedSession): ResumeSpec
   /** How to start a brand new session for a project directory. */
   newSessionSpec(cwd: string): ResumeSpec
+  /** Optional: rewrite the launch command to inject Cogpit's live-state hooks.
+   *  Only the connector knows its CLI's flag (Claude Code uses `--settings <file>`).
+   *  Absent / returns the command unchanged when the CLI has no hook mechanism. */
+  withHookSettings?(displayCommand: string, settingsFile: string): string
 }

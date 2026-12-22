@@ -3,11 +3,53 @@ import { stat } from 'fs/promises'
 import { createInterface } from 'readline'
 import { basename } from 'path'
 import { claudeProjectsDir, projectNameFromCwd } from '../lib/claudePaths'
+import { emptyBucket, summarizeUsage, type ModelUsageBucket } from '../lib/pricing'
 import type { ParsedResult, ParsedSession, ResumeSpec, SessionAdapter, TitleSource } from './types'
 
 const MAX_PROMPT_LEN = 200
 /** Upper bound on the per-session search blob (chars). Keeps the index small. */
 const MAX_SEARCH_LEN = 16000
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+/** Fold one assistant message's `usage` object into its model's running tally.
+ *  Reads only the top-level counters (not the `iterations[]` mirror, which would
+ *  double-count), and splits cache writes by TTL when the breakdown is present.
+ *  One API response is written as SEVERAL jsonl lines (one per content block),
+ *  each repeating the same `message.id` and the same usage object — measured at
+ *  2–2.5× overcount on real stores — so a given id is only counted once. */
+function accumulateUsage(
+  byModel: Map<string, ModelUsageBucket>,
+  seenIds: Set<string>,
+  msg: Record<string, unknown>
+): void {
+  const usage = msg.usage as Record<string, unknown> | undefined
+  if (!usage) return
+  const id = typeof msg.id === 'string' ? msg.id : null
+  if (id) {
+    if (seenIds.has(id)) return
+    seenIds.add(id)
+  }
+  const model = typeof msg.model === 'string' && msg.model ? msg.model : 'unknown'
+  let b = byModel.get(model)
+  if (!b) {
+    b = emptyBucket()
+    byModel.set(model, b)
+  }
+  b.inputTokens += num(usage.input_tokens)
+  b.outputTokens += num(usage.output_tokens)
+  b.cacheReadTokens += num(usage.cache_read_input_tokens)
+  const cc = usage.cache_creation as Record<string, unknown> | undefined
+  if (cc && typeof cc === 'object') {
+    b.cacheWrite5mTokens += num(cc.ephemeral_5m_input_tokens)
+    b.cacheWrite1hTokens += num(cc.ephemeral_1h_input_tokens)
+  } else {
+    // No TTL split — treat the whole cache write as a 5-minute entry.
+    b.cacheWrite5mTokens += num(usage.cache_creation_input_tokens)
+  }
+}
 
 function extractText(content: unknown): string | null {
   if (typeof content === 'string') return content
@@ -45,6 +87,8 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
   let messageCount = 0
   const searchParts: string[] = []
   let searchLen = 0
+  const usageByModel = new Map<string, ModelUsageBucket>()
+  const seenUsageIds = new Set<string>()
 
   const rl = createInterface({
     input: createReadStream(filePath, { encoding: 'utf8' }),
@@ -93,6 +137,7 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
           searchParts.push(chunk)
           searchLen += chunk.length
         }
+        if (type === 'assistant' && msg) accumulateUsage(usageByModel, seenUsageIds, msg)
       }
     }
   } finally {
@@ -132,7 +177,8 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
     updatedAt: updatedAt ?? new Date(st.mtimeMs).toISOString(),
     sizeBytes: st.size,
     isAgent,
-    firstPrompt
+    firstPrompt,
+    usage: summarizeUsage(usageByModel)
   }
   return { session, searchText: searchParts.join(' ').toLowerCase() }
 }
@@ -156,12 +202,24 @@ function newSessionSpec(cwd: string): ResumeSpec {
   }
 }
 
+/** Inject Cogpit's live-state hooks into a `claude ...` launch via `--settings`.
+ *  No-op for any command that isn't the `claude` CLI. */
+function withHookSettings(displayCommand: string, settingsFile: string): string {
+  return /^claude\b/.test(displayCommand)
+    ? displayCommand.replace(/^claude\b/, `claude --settings "${settingsFile}"`)
+    : displayCommand
+}
+
 export const claudeCodeAdapter: SessionAdapter = {
   id: 'claude-code',
   label: 'Claude Code',
+  kind: 'scanner',
+  // The store dir always resolves; a missing ~/.claude just scans as empty.
+  available: () => true,
   rootDir: claudeProjectsDir,
   isSessionFile: (fileName) => /\.jsonl$/i.test(fileName),
   parse,
   resumeSpec,
-  newSessionSpec
+  newSessionSpec,
+  withHookSettings
 }

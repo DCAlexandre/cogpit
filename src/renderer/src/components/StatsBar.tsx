@@ -1,5 +1,5 @@
 import type { Stats } from '@shared/types'
-import { formatBytes, formatRelative } from '@/lib/format'
+import { formatBytes, formatRelative, formatTokens, formatUsd } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 
 export function StatsBar({ stats }: { stats: Stats }): JSX.Element {
@@ -10,6 +10,12 @@ export function StatsBar({ stats }: { stats: Stats }): JSX.Element {
       <Readout label={t('stats.agents')} value={stats.totalAgents} />
       <Readout label={t('stats.projects')} value={stats.projectCount} />
       <Readout label={t('stats.disk')} value={formatBytes(stats.totalBytes)} />
+      <Readout label={t('stats.tokens')} value={formatTokens(stats.totalTokens)} />
+      <Readout
+        label={t('stats.cost')}
+        value={formatUsd(stats.totalCostUsd)}
+        title={t('panel.costDisclaimer')}
+      />
       <div className="flex-1" />
       <div className="flex items-center gap-2">
         <span className="led led-active animate-led-pulse" />
@@ -20,9 +26,17 @@ export function StatsBar({ stats }: { stats: Stats }): JSX.Element {
   )
 }
 
-function Readout({ label, value }: { label: string; value: number | string }): JSX.Element {
+function Readout({
+  label,
+  value,
+  title
+}: {
+  label: string
+  value: number | string
+  title?: string
+}): JSX.Element {
   return (
-    <span className="flex items-baseline gap-1.5">
+    <span className="flex items-baseline gap-1.5" title={title}>
       <span className="font-mono text-[13px] font-medium tabular-nums text-primary phosphor">{value}</span>
       <span className="hud-label">{label}</span>
     </span>

@@ -10,6 +10,7 @@ const app = {
     'app.confirmDelete': 'Supprimer définitivement « {title} » ?',
     'app.confirmTrashProject': 'Mettre {count} session(s) de « {name} » à la corbeille ?',
 
+    'menu.viewDetails': 'Voir le détail',
     'menu.resume': 'Reprendre',
     'menu.newConversation': 'Nouvelle conversation',
     'menu.rename': 'Renommer',
@@ -18,7 +19,7 @@ const app = {
     'menu.favorite': 'Ajouter aux favoris',
     'menu.unfavorite': 'Retirer des favoris',
     'menu.openFolder': 'Ouvrir le dossier',
-    'menu.openInIde': 'Ouvrir dans {ide}',
+    'menu.openInIde': "Ouvrir dans l'IDE",
     'menu.trash': 'Mettre à la corbeille',
     'menu.deletePermanent': 'Supprimer définitivement',
     'menu.showProject': 'Afficher le projet',
@@ -35,6 +36,7 @@ const app = {
     'app.confirmDelete': 'Permanently delete “{title}”?',
     'app.confirmTrashProject': 'Move {count} session(s) from “{name}” to the trash?',
 
+    'menu.viewDetails': 'View details',
     'menu.resume': 'Resume',
     'menu.newConversation': 'New conversation',
     'menu.rename': 'Rename',
@@ -43,7 +45,7 @@ const app = {
     'menu.favorite': 'Add to favorites',
     'menu.unfavorite': 'Remove from favorites',
     'menu.openFolder': 'Open folder',
-    'menu.openInIde': 'Open in {ide}',
+    'menu.openInIde': 'Open in IDE',
     'menu.trash': 'Move to trash',
     'menu.deletePermanent': 'Delete permanently',
     'menu.showProject': 'Show project',

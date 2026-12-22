@@ -6,6 +6,34 @@
 
 export type TitleSource = 'aiTitle' | 'summary' | 'firstMessage' | 'none'
 
+/** A connector = an agent CLI (or local model) Cogpit can list sessions for.
+ *  'scanner' reads the CLI's session files; 'managed' = Cogpit owns the store. */
+export type ConnectorKind = 'scanner' | 'managed'
+
+export interface ConnectorInfo {
+  id: string
+  label: string
+  kind: ConnectorKind
+  available: boolean
+}
+
+/** Aggregated token usage for a session + an estimated list-price cost.
+ *  Mirror of the main shape in `src/main/adapters/types.ts`. Cost is an estimate
+ *  (Anthropic public list prices) — see `src/main/lib/pricing.ts`. */
+export interface TokenUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  /** 5-minute + 1-hour cache writes combined. */
+  cacheWriteTokens: number
+  /** input + output + cacheRead + cacheWrite. */
+  totalTokens: number
+  /** Estimated USD at list prices; null when no model in the session could be priced. */
+  costUsd: number | null
+  /** Distinct raw model ids seen. */
+  models: string[]
+}
+
 export interface ParsedSession {
   id: string
   filePath: string
@@ -22,6 +50,8 @@ export interface ParsedSession {
   sizeBytes: number
   isAgent: boolean
   firstPrompt: string | null
+  /** Token usage + estimated cost, aggregated from the session's assistant turns. */
+  usage: TokenUsage
 }
 
 export interface SessionCustom {
@@ -36,6 +66,8 @@ export interface SessionSummary extends ParsedSession, SessionCustom {
   /** Stable project identity = real cwd (falls back to the encoded dir). Groups
    *  sessions of the same folder even when Claude filed them under two dirs. */
   projectKey: string
+  /** Which connector (CLI) this session belongs to, e.g. "claude-code". */
+  connectorId: string
 }
 
 export interface ProjectSummary {
@@ -48,6 +80,12 @@ export interface ProjectSummary {
   lastActivity: string | null
   sizeBytes: number
   hidden: boolean
+  /** Connector ids that contributed sessions to this project (usually one). */
+  connectors: string[]
+  /** Estimated list-price cost summed across the project's sessions (USD). */
+  costUsd: number
+  /** Total tokens (input + output + cache) across the project's sessions. */
+  totalTokens: number
 }
 
 export interface Stats {
@@ -56,6 +94,10 @@ export interface Stats {
   totalBytes: number
   projectCount: number
   lastActivity: string | null
+  /** Estimated list-price cost summed across every session in the scan (USD). */
+  totalCostUsd: number
+  /** Total tokens across every session in the scan. */
+  totalTokens: number
 }
 
 export interface ScanResult {
@@ -183,9 +225,12 @@ export interface PtyStatus {
 export interface AppInfo {
   platform: string
   version: string
+  /** Default connector id/label/root (back-compat; = the first available connector). */
   adapter: string
   adapterLabel: string
   claudeRoot: string
+  /** Every connector Cogpit knows about + whether it's usable on this machine. */
+  connectors: ConnectorInfo[]
   pty: PtyStatus
   ide: { cursor: boolean; code: boolean }
 }
@@ -194,6 +239,9 @@ export interface TerminalTarget {
   kind: 'resume' | 'new'
   session?: SessionSummary
   cwd?: string
+  /** Connector for a 'new' session; a 'resume' uses its session's connectorId.
+   *  Omitted → the default connector (keeps single-connector behaviour). */
+  connectorId?: string
 }
 
 /** A dock terminal persisted across restarts/reloads — enough to re-create it. */

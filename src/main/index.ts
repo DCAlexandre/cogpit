@@ -3,7 +3,7 @@ import { join } from 'path'
 import { existsSync } from 'fs'
 import { writeFile } from 'fs/promises'
 import { registerIpc } from './ipc'
-import { claudeCodeAdapter } from './adapters/claudeCode'
+import { defaultConnector } from './adapters'
 import { startWatcher, stopWatcher } from './lib/watcher'
 import { killAllPty, ptyStatus } from './lib/pty'
 import { initLogger, logger } from './lib/logger'
@@ -191,7 +191,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     initLogger()
-    logger.info('app', 'ready', { pty: ptyStatus(), claudeRoot: claudeCodeAdapter.rootDir() })
+    logger.info('app', 'ready', { pty: ptyStatus(), claudeRoot: defaultConnector().rootDir() })
     registerIpc()
     // Write the Claude Code hook assets before any session can launch, so the
     // injected `--settings` in pty:create points at a real file.
@@ -217,8 +217,10 @@ if (!gotLock) {
         app.quit()
       }
     })
-    startWatcher(claudeCodeAdapter.rootDir(), notifySessionsChanged)
-    logger.info('watcher', 'started', { root: claudeCodeAdapter.rootDir() })
+    // Single scanner today (Claude Code). When a second scanner connector lands,
+    // watch each available connector's root here.
+    startWatcher(defaultConnector().rootDir(), notifySessionsChanged)
+    logger.info('watcher', 'started', { root: defaultConnector().rootDir() })
 
     // Auto-start the mobile bridge if the user left it enabled.
     void getSettings().then((s) => {
