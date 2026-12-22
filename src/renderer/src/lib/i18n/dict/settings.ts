@@ -36,8 +36,12 @@ const settings = {
     'settings.actions': 'Actions',
     'settings.refresh': 'Rafraîchir les sessions',
     'settings.trashBtn': 'Corbeille',
-    'settings.adapter': 'Adaptateur',
-    'settings.claudeFolder': 'Dossier Claude',
+    'settings.connectors': 'Connecteurs',
+    'settings.connectorScanner': 'scanner',
+    'settings.connectorManaged': 'géré',
+    'settings.connectorReady': 'détecté',
+    'settings.connectorUnavailable': 'indisponible',
+    'settings.sessionsFolder': 'Dossier des sessions',
     'settings.version': 'Version'
   },
   en: {
@@ -76,8 +80,12 @@ const settings = {
     'settings.actions': 'Actions',
     'settings.refresh': 'Refresh sessions',
     'settings.trashBtn': 'Trash',
-    'settings.adapter': 'Adapter',
-    'settings.claudeFolder': 'Claude folder',
+    'settings.connectors': 'Connectors',
+    'settings.connectorScanner': 'scanner',
+    'settings.connectorManaged': 'managed',
+    'settings.connectorReady': 'detected',
+    'settings.connectorUnavailable': 'unavailable',
+    'settings.sessionsFolder': 'Sessions folder',
     'settings.version': 'Version'
   }
 }

@@ -11,6 +11,7 @@ import { logger } from './logger'
 export interface SessionSummary extends ParsedSession, SessionCustom {
   displayTitle: string
   projectKey: string
+  connectorId: string
 }
 
 export interface ProjectSummary {
@@ -23,6 +24,7 @@ export interface ProjectSummary {
   lastActivity: string | null
   sizeBytes: number
   hidden: boolean
+  connectors: string[]
   /** Estimated list-price cost summed across the project's sessions (USD). */
   costUsd: number
   /** Total tokens (input + output + cache) across the project's sessions. */
@@ -127,31 +129,42 @@ async function collectSessionFiles(
   }
 }
 
-export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
+/** Scan one or more connectors and merge their sessions into a single result.
+ *  Each session is tagged with its `connectorId`; projects that span connectors
+ *  (same real cwd) list every contributing connector. Passing a single connector
+ *  reproduces the previous single-adapter behaviour exactly. */
+export async function scanAll(adapters: SessionAdapter[]): Promise<ScanResult> {
   const t0 = Date.now()
   await loadMeta()
-  const root = adapter.rootDir()
-  const projectDirs = await listProjectDirs(root)
   const hiddenProjects = new Set(await getHiddenProjects())
-  logger.debug('scan', 'start', { root, projectDirs: projectDirs.length })
+  logger.debug('scan', 'start', { connectors: adapters.map((a) => a.id) })
 
-  // Collect every session file across every project, recursing into nested
-  // `<session-id>/subagents/` dirs where Claude Code keeps sub-agent transcripts.
-  const files: { filePath: string; projectDir: string }[] = []
-  for (const projectDir of projectDirs) {
-    await collectSessionFiles(join(root, projectDir), projectDir, adapter.isSessionFile, files)
+  // Collect every session file across every connector's project tree, tagging each
+  // file with the connector that owns it. Recurses into nested `<id>/subagents/`.
+  const files: { filePath: string; projectDir: string; connectorId: string }[] = []
+  for (const adapter of adapters) {
+    const root = adapter.rootDir()
+    const projectDirs = await listProjectDirs(root)
+    const collected: { filePath: string; projectDir: string }[] = []
+    for (const projectDir of projectDirs) {
+      await collectSessionFiles(join(root, projectDir), projectDir, adapter.isSessionFile, collected)
+    }
+    for (const f of collected) files.push({ ...f, connectorId: adapter.id })
   }
 
   const livePaths = new Set(files.map((f) => f.filePath))
+  const byId = new Map(adapters.map((a) => [a.id, a]))
 
-  const parsed = await mapPool(files, 8, async ({ filePath, projectDir }) => {
+  const parsed = await mapPool(files, 8, async ({ filePath, projectDir, connectorId }) => {
     try {
+      const adapter = byId.get(connectorId)
+      if (!adapter) return null
       const st = await stat(filePath)
       const cached = getCached(filePath, st.mtimeMs, st.size)
-      if (cached) return cached
+      if (cached) return { ...cached, connectorId }
       const res = await adapter.parse(filePath, projectDir)
       putCached(filePath, st.mtimeMs, st.size, res.session, res.searchText)
-      return { data: res.session, searchText: res.searchText }
+      return { data: res.session, searchText: res.searchText, connectorId }
     } catch {
       return null
     }
@@ -160,20 +173,26 @@ export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
   pruneCache(livePaths)
   await flushCache()
 
-  // A cwd-less session inherits a sibling's real cwd (same encoded dir), so it
-  // joins the right project instead of spawning a phantom named from the dir.
+  // A cwd-less session inherits a sibling's real cwd (same connector + encoded
+  // dir), so it joins the right project instead of spawning a phantom named from
+  // the dir. Keyed per connector so two CLIs' dirs never cross-contaminate.
   const dirToCwd = new Map<string, string>()
+  const dirKey = (connectorId: string, projectDir: string): string => `${connectorId} ${projectDir}`
   for (const p of parsed) {
-    if (p?.data.cwd && !dirToCwd.has(p.data.projectDir)) dirToCwd.set(p.data.projectDir, p.data.cwd)
+    if (p?.data.cwd) {
+      const k = dirKey(p.connectorId, p.data.projectDir)
+      if (!dirToCwd.has(k)) dirToCwd.set(k, p.data.cwd)
+    }
   }
 
+  // session ids are uuids → unique across connectors, so a flat index is safe.
   const index = new Map<string, string>()
   const sessions: SessionSummary[] = []
   for (const p of parsed) {
     if (!p) continue
     index.set(p.data.id, p.searchText)
     const custom = getCustom(p.data.id)
-    const resolvedCwd = p.data.cwd || dirToCwd.get(p.data.projectDir) || null
+    const resolvedCwd = p.data.cwd || dirToCwd.get(dirKey(p.connectorId, p.data.projectDir)) || null
     const projectKey = resolvedCwd || `dir:${p.data.projectDir}`
     const projectName = resolvedCwd ? basename(resolvedCwd) : guessProjectLabel(p.data.projectDir)
     sessions.push({
@@ -181,12 +200,14 @@ export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
       ...custom,
       projectName,
       displayTitle: custom.customTitle || p.data.title,
-      projectKey
+      projectKey,
+      connectorId: p.connectorId
     })
   }
   contentIndex = index
 
-  // Build per-project rollups, keyed by the real cwd (merges duplicate dirs).
+  // Build per-project rollups, keyed by the real cwd (merges duplicate dirs, and
+  // sessions of the same folder from different connectors).
   const projectMap = new Map<string, ProjectSummary>()
   for (const s of sessions) {
     let proj = projectMap.get(s.projectKey)
@@ -201,6 +222,7 @@ export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
         lastActivity: null,
         sizeBytes: 0,
         hidden: hiddenProjects.has(s.projectKey),
+        connectors: [],
         costUsd: 0,
         totalTokens: 0
       }
@@ -209,6 +231,7 @@ export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
     if (s.isAgent) proj.agentCount++
     else proj.count++
     proj.sizeBytes += s.sizeBytes
+    if (!proj.connectors.includes(s.connectorId)) proj.connectors.push(s.connectorId)
     proj.costUsd += s.usage.costUsd ?? 0
     proj.totalTokens += s.usage.totalTokens
     if (s.updatedAt && (!proj.lastActivity || s.updatedAt > proj.lastActivity)) {
@@ -243,7 +266,7 @@ export async function scanAll(adapter: SessionAdapter): Promise<ScanResult> {
     projects,
     stats,
     generatedAt: new Date().toISOString(),
-    adapter: adapter.id
+    adapter: adapters[0]?.id ?? ''
   }
 }
 

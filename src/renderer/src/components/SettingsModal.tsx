@@ -228,13 +228,27 @@ export function SettingsModal({
         </section>
 
         {appInfo && (
-          <section className="space-y-1 rounded-md border bg-background/40 p-3 text-xs text-muted-foreground">
-            <div className="flex justify-between gap-2">
-              <span>{t('settings.adapter')}</span>
-              <span className="font-mono text-foreground">{appInfo.adapterLabel}</span>
+          <section className="space-y-1.5 rounded-md border bg-background/40 p-3 text-xs text-muted-foreground">
+            <span className="hud-label">{t('settings.connectors')}</span>
+            <div className="space-y-1">
+              {appInfo.connectors.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+                    <span className={cn('led shrink-0', c.available ? 'led-active' : 'led-idle')} />
+                    <span className="truncate font-mono">{c.label}</span>
+                    <span className="shrink-0 text-[10px] uppercase tracking-wider text-muted-foreground/60">
+                      {t(c.kind === 'managed' ? 'settings.connectorManaged' : 'settings.connectorScanner')}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px]">
+                    {c.available ? t('settings.connectorReady') : t('settings.connectorUnavailable')}
+                  </span>
+                </div>
+              ))}
             </div>
+            <div className="brass-divider my-1" />
             <div className="flex justify-between gap-2">
-              <span>{t('settings.claudeFolder')}</span>
+              <span>{t('settings.sessionsFolder')}</span>
               <span className="truncate font-mono">{appInfo.claudeRoot}</span>
             </div>
             <div className="flex justify-between gap-2">

@@ -2,7 +2,7 @@ import { ipcMain, shell, app, dialog, clipboard, BrowserWindow, type IpcMainInvo
 import { access } from 'fs/promises'
 import { homedir } from 'os'
 import { isAbsolute, join } from 'path'
-import { claudeCodeAdapter } from './adapters/claudeCode'
+import { availableConnectors, connectorById, connectorInfos, defaultConnector } from './adapters'
 import type { ParsedSession, SessionAdapter } from './adapters/types'
 import { scanAll, readTranscript, contentSearch } from './lib/sessions'
 import {
@@ -27,11 +27,6 @@ import { setLiveDockSessions } from './mobile/dockState'
 import { desktopReclaim } from './mobile/control'
 import { logger } from './lib/logger'
 
-/** Single adapter today; swap/extend here when another CLI is supported. */
-function adapter(): SessionAdapter {
-  return claudeCodeAdapter
-}
-
 interface TrashPayload {
   filePath: string
   projectDir: string
@@ -43,12 +38,20 @@ interface TrashPayload {
 type TerminalKind = 'resume' | 'new'
 interface TerminalTarget {
   kind: TerminalKind
-  session?: ParsedSession
+  session?: ParsedSession & { connectorId?: string }
   cwd?: string
+  connectorId?: string
+}
+
+/** Resolve which connector a terminal target belongs to: a resume uses its
+ *  session's connector, a new session its target connector, else the default. */
+function connectorForTarget(target: TerminalTarget): SessionAdapter {
+  const id = target.kind === 'resume' ? target.session?.connectorId : target.connectorId
+  return connectorById(id) ?? defaultConnector()
 }
 
 function specFor(target: TerminalTarget): ReturnType<SessionAdapter['resumeSpec']> {
-  const a = adapter()
+  const a = connectorForTarget(target)
   if (target.kind === 'new') return a.newSessionSpec(target.cwd || process.cwd())
   if (!target.session) throw new Error('resume: session manquante')
   return a.resumeSpec(target.session)
@@ -102,17 +105,21 @@ function handle(channel: string, fn: (e: IpcMainInvokeEvent, ...args: any[]) => 
 }
 
 export function registerIpc(): void {
-  handle('app:info', () => ({
-    platform: process.platform,
-    version: app.getVersion(),
-    adapter: adapter().id,
-    adapterLabel: adapter().label,
-    claudeRoot: adapter().rootDir(),
-    pty: ptyStatus(),
-    ide: detectIde()
-  }))
+  handle('app:info', () => {
+    const def = defaultConnector()
+    return {
+      platform: process.platform,
+      version: app.getVersion(),
+      adapter: def.id,
+      adapterLabel: def.label,
+      claudeRoot: def.rootDir(),
+      connectors: connectorInfos(),
+      pty: ptyStatus(),
+      ide: detectIde()
+    }
+  })
 
-  handle('sessions:scan', () => scanAll(adapter()))
+  handle('sessions:scan', () => scanAll(availableConnectors()))
   handle('sessions:transcript', (_e, filePath: string) => readTranscript(filePath))
   handle('content:search', (_e, query: string) => contentSearch(query))
 
@@ -179,13 +186,14 @@ export function registerIpc(): void {
   handle('pty:create', (e: IpcMainInvokeEvent, target: TerminalTarget, size?: { cols: number; rows: number }) => {
     const spec = specFor(target)
     const sender = e.sender
-    // Inject cogpit's state-detection hooks via `claude --settings <file>` so the
-    // UI can show each session's live state. Only rewrites a `claude ...` command,
-    // and is a graceful no-op when the hook assets couldn't be written.
+    // Inject cogpit's state-detection hooks so the UI can show each session's live
+    // state. The connector decides how (Claude Code: `claude --settings <file>`);
+    // graceful no-op when the hook assets couldn't be written or the CLI has none.
     const settingsFile = sessionStateSettingsPath()
+    const connector = connectorForTarget(target)
     const initialCommand =
-      settingsFile && /^claude\b/.test(spec.display)
-        ? spec.display.replace(/^claude\b/, `claude --settings "${settingsFile}"`)
+      settingsFile && connector.withHookSettings
+        ? connector.withHookSettings(spec.display, settingsFile)
         : spec.display
     logger.info('pty', 'create', { kind: target.kind, cwd: spec.cwd, cmd: initialCommand, size })
     const res = createPty({
