@@ -25,6 +25,10 @@ export interface ProjectSummary {
   sizeBytes: number
   hidden: boolean
   connectors: string[]
+  /** Estimated list-price cost summed across the project's sessions (USD). */
+  costUsd: number
+  /** Total tokens (input + output + cache) across the project's sessions. */
+  totalTokens: number
 }
 
 
@@ -34,6 +38,10 @@ export interface Stats {
   totalBytes: number
   projectCount: number
   lastActivity: string | null
+  /** Estimated list-price cost summed across every session in the scan (USD). */
+  totalCostUsd: number
+  /** Total tokens across every session in the scan. */
+  totalTokens: number
 }
 
 export interface ScanResult {
@@ -214,7 +222,9 @@ export async function scanAll(adapters: SessionAdapter[]): Promise<ScanResult> {
         lastActivity: null,
         sizeBytes: 0,
         hidden: hiddenProjects.has(s.projectKey),
-        connectors: []
+        connectors: [],
+        costUsd: 0,
+        totalTokens: 0
       }
       projectMap.set(s.projectKey, proj)
     }
@@ -222,6 +232,8 @@ export async function scanAll(adapters: SessionAdapter[]): Promise<ScanResult> {
     else proj.count++
     proj.sizeBytes += s.sizeBytes
     if (!proj.connectors.includes(s.connectorId)) proj.connectors.push(s.connectorId)
+    proj.costUsd += s.usage.costUsd ?? 0
+    proj.totalTokens += s.usage.totalTokens
     if (s.updatedAt && (!proj.lastActivity || s.updatedAt > proj.lastActivity)) {
       proj.lastActivity = s.updatedAt
     }
@@ -236,7 +248,9 @@ export async function scanAll(adapters: SessionAdapter[]): Promise<ScanResult> {
     totalAgents: sessions.filter((s) => s.isAgent).length,
     totalBytes: sessions.reduce((n, s) => n + s.sizeBytes, 0),
     projectCount: projects.length,
-    lastActivity: projects[0]?.lastActivity ?? null
+    lastActivity: projects[0]?.lastActivity ?? null,
+    totalCostUsd: sessions.reduce((n, s) => n + (s.usage.costUsd ?? 0), 0),
+    totalTokens: sessions.reduce((n, s) => n + s.usage.totalTokens, 0)
   }
 
   logger.info('scan', 'done', {
