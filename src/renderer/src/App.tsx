@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff } from 'lucide-react'
+import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff, PanelRight } from 'lucide-react'
 import type { AppInfo, ProjectSummary, ScanResult, Settings, SessionState, SessionSummary, TerminalTarget } from '@shared/types'
 import { applyTheme, applyAppearance } from './lib/theme'
 import { LocaleContext, resolveLocale, deviceLocale, translate, type TFunc } from './lib/i18n'
@@ -668,7 +668,7 @@ export default function App(): JSX.Element {
         { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => cwd && launchNew(cwd), disabled: !cwd },
         { separator: true },
         { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openPath(cwd), disabled: !cwd },
-        ...(ideName ? [{ label: t('menu.openInIde', { ide: ideName }), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openInIde(cwd), disabled: !cwd }] : []),
+        ...(ideName ? [{ label: t('menu.openInIde'), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openInIde(cwd), disabled: !cwd }] : []),
         { separator: true },
         { label: t('menu.closeTab'), icon: <X className="h-3.5 w-3.5" />, onClick: () => closeTerminal(menu.term.key) }
       ]
@@ -677,19 +677,19 @@ export default function App(): JSX.Element {
       const s = menu.session
       const cwd = sessionCwd(s)
       return [
+        { label: t('menu.viewDetails'), icon: <PanelRight className="h-3.5 w-3.5" />, onClick: () => setSelected(s) },
         // Sub-agent transcripts aren't resumable (no `claude --resume agent-*`), so
         // offer resume only for real sessions — the agent row stays preview-only.
         ...(s.isAgent
           ? []
           : [{ label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) }]),
-        { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => cwd && launchNew(cwd), disabled: !cwd },
         { separator: true },
         { label: t('menu.rename'), icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => setRenaming(s) },
         { label: s.pinned ? t('menu.unpin') : t('menu.pin'), icon: <Pin className="h-3.5 w-3.5" />, onClick: () => setCustomFlag(s, 'pinned') },
         { label: s.favorite ? t('menu.unfavorite') : t('menu.favorite'), icon: <Star className="h-3.5 w-3.5" />, onClick: () => setCustomFlag(s, 'favorite') },
         { separator: true },
         { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openPath(cwd), disabled: !cwd },
-        ...(ideName ? [{ label: t('menu.openInIde', { ide: ideName }), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openInIde(cwd), disabled: !cwd }] : []),
+        ...(ideName ? [{ label: t('menu.openInIde'), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openInIde(cwd), disabled: !cwd }] : []),
         { separator: true },
         { label: t('menu.trash'), icon: <Trash2 className="h-3.5 w-3.5" />, danger: true, onClick: () => trashOne(s) },
         { label: t('menu.deletePermanent'), icon: <Trash2 className="h-3.5 w-3.5" />, danger: true, onClick: () => deleteOne(s) }
@@ -700,7 +700,7 @@ export default function App(): JSX.Element {
       { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => p.cwd && launchNew(p.cwd), disabled: !p.cwd },
       { separator: true },
       { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openPath(p.cwd), disabled: !p.cwd },
-      ...(ideName ? [{ label: t('menu.openInIde', { ide: ideName }), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openInIde(p.cwd as string), disabled: !p.cwd }] : []),
+      ...(ideName ? [{ label: t('menu.openInIde'), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openInIde(p.cwd as string), disabled: !p.cwd }] : []),
       { separator: true },
       {
         label: p.hidden ? t('menu.showProject') : t('menu.hideProject'),
@@ -823,7 +823,7 @@ export default function App(): JSX.Element {
         />
       )}
 
-      <StatsBar stats={scan?.stats ?? { totalSessions: 0, totalAgents: 0, totalBytes: 0, projectCount: 0, lastActivity: null }} />
+      <StatsBar stats={scan?.stats ?? { totalSessions: 0, totalAgents: 0, totalBytes: 0, projectCount: 0, lastActivity: null, totalCostUsd: 0, totalTokens: 0 }} />
 
       <SettingsModal
         open={showSettings}

@@ -24,8 +24,10 @@ export interface CacheHit {
 type CacheStore = Record<string, CacheEntry>
 
 /** Bump when the parse shape changes so stale entries are dropped on load.
- *  v2: session cwd now captured from the FIRST message (resume fix). */
-const CACHE_VERSION = 2
+ *  v2: session cwd now captured from the FIRST message (resume fix).
+ *  v3: per-session token usage + estimated cost added to ParsedSession.
+ *  v4: usage deduped by message.id (multi-block lines were counted 2–2.5×). */
+const CACHE_VERSION = 4
 
 interface CacheFile {
   version: number
