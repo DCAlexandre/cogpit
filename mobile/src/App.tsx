@@ -8,6 +8,7 @@ import { buildProjectTree, type ProjectTreeNode } from './lib/projectTree'
 import { t, relTime, localeTag } from './lib/i18n'
 import { Markdown } from './lib/markdown'
 import { startDictation, voiceSupported, type Dictation } from './lib/speech'
+import { capturePhoto } from './lib/camera'
 import {
   listDevices,
   lastDevice,
@@ -1238,6 +1239,24 @@ function Chat({
     setAttachErr('')
     ref.current?.click()
   }
+
+  // Native: fire the real camera via the plugin — an <input capture> inside a
+  // WebView tends to open the file picker instead. Browser: keep the input.
+  const takePhoto = async (): Promise<void> => {
+    setPlusOpen(false)
+    setAttachErr('')
+    if (!isNative()) {
+      cameraRef.current?.click()
+      return
+    }
+    const shot = await capturePhoto()
+    if (!shot) return
+    if (shot.dataB64.length * 0.75 > MAX_ATTACHMENT_BYTES) {
+      setAttachErr(t('attach.toobig'))
+      return
+    }
+    setAttachments((cur) => [...cur, shot])
+  }
   const onFiles = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const files = Array.from(e.target.files ?? [])
     e.target.value = '' // let the same file be re-picked later
@@ -1405,7 +1424,7 @@ function Chat({
                   style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--panel))' }}
                 >
                   <AttachOption icon={<PaperclipIcon />} label={t('attach.file')} onClick={() => pick(fileRef)} />
-                  {IS_TOUCH && <AttachOption icon={<CameraIcon />} label={t('attach.camera')} onClick={() => pick(cameraRef)} />}
+                  {IS_TOUCH && <AttachOption icon={<CameraIcon />} label={t('attach.camera')} onClick={() => void takePhoto()} />}
                   <AttachOption icon={<ImageIcon />} label={t('attach.gallery')} onClick={() => pick(galleryRef)} />
                 </div>
               )}
