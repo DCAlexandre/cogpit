@@ -1,6 +1,10 @@
 version: 2
 updates:
-  # JavaScript / TypeScript deps (Dependabot reads pnpm-lock.yaml via the npm ecosystem)
+  # JavaScript / TypeScript deps. The repo is ONE pnpm workspace (a single root
+  # pnpm-lock.yaml also covers /mobile), so Dependabot must operate from the
+  # root: a directory-scoped /mobile entry bumps mobile/package.json without
+  # being able to regenerate the root lockfile, and every such PR then fails CI
+  # on `pnpm install --frozen-lockfile`.
   - package-ecosystem: npm
     directory: "/"
     schedule:
@@ -13,19 +17,12 @@ updates:
       dependencies:
         patterns:
           - "*"
-
-  # Mobile companion sub-project (its own package.json / lockfile)
-  - package-ecosystem: npm
-    directory: "/mobile"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      dependencies:
-        patterns:
-          - "*"
+    ignore:
+      # Majors are deliberate migrations, never auto-bumps: electron-vite pins
+      # the desktop vite major, and Capacitor/React/Tailwind majors need real
+      # migration work. Grouped auto-majors produced unmergeable PRs (#33).
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # Keep GitHub Actions pinned versions up to date
   - package-ecosystem: github-actions
