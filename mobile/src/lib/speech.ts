@@ -67,30 +67,43 @@ async function startNative(opts: StartOpts): Promise<Dictation> {
 
   let last = ''
   let done = false
-  const partial = await SR.addListener('partialResults', (d: { matches?: string[] }) => {
-    const m = d?.matches?.[0]
-    if (typeof m === 'string') {
-      last = m
-      opts.onPartial(last.trim())
-    }
-  })
+  let stopping = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   const finish = (): void => {
     if (done) return
     done = true
+    if (timer) clearTimeout(timer)
     partial.remove()
     state.remove()
     opts.onFinal(last.trim())
     opts.onEnd()
   }
+  // The recognizer's final (most complete) hypothesis lands AFTER stop() /
+  // 'stopped', so finalizing on a fixed short delay clipped the end of the
+  // sentence. Debounce instead: every late result pushes the deadline out.
+  const scheduleFinish = (ms: number): void => {
+    if (done) return
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(finish, ms)
+  }
+  const partial = await SR.addListener('partialResults', (d: { matches?: string[] }) => {
+    const m = d?.matches?.[0]
+    if (typeof m === 'string') {
+      last = m
+      opts.onPartial(last.trim())
+      if (stopping) scheduleFinish(500)
+    }
+  })
   const state = await SR.addListener('listeningState', (d: { status?: string }) => {
-    if (d?.status === 'stopped') finish()
+    if (d?.status === 'stopped') scheduleFinish(450)
   })
   await SR.start({ language: opts.lang, partialResults: true, popup: false })
   return {
     stop: () => {
+      stopping = true
       void SR.stop().catch(() => {})
-      // Some platforms don't emit listeningState — finalize defensively.
-      setTimeout(finish, 350)
+      // Upper bound in case no further event ever arrives.
+      scheduleFinish(1500)
     }
   }
 }
@@ -105,7 +118,9 @@ function startWeb(opts: StartOpts): Dictation {
   const rec = new Ctor()
   rec.lang = opts.lang
   rec.interimResults = true
-  rec.continuous = false
+  // Keep listening across mid-sentence pauses — a pause used to end the
+  // dictation and drop whatever followed. The user stops via the mic button.
+  rec.continuous = true
   let finalText = ''
   let done = false
   rec.onresult = (e: any): void => {

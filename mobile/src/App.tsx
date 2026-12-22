@@ -954,6 +954,43 @@ function PaperclipIcon(): JSX.Element {
   )
 }
 
+function PlusIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  )
+}
+
+function CameraIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+      <circle cx="12" cy="13" r="3" />
+    </svg>
+  )
+}
+
+function ImageIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="m21 15-5-5L5 21" />
+    </svg>
+  )
+}
+
+function SendIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m22 2-7 20-4-9-9-4Z" />
+      <path d="M22 2 11 13" />
+    </svg>
+  )
+}
+
 function StarIcon(): JSX.Element {
   return (
     <svg
@@ -1114,6 +1151,13 @@ function Empty({ children }: { children: ReactNode }): JSX.Element {
   )
 }
 
+/** Coarse-pointer device (phone/tablet): gates the "take a photo" entry — on a
+ *  desktop pointer an `<input capture>` would only open a file picker anyway. */
+const IS_TOUCH =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches
+
 function Chat({
   session,
   messages,
@@ -1150,15 +1194,21 @@ function Chat({
   const [sending, setSending] = useState(false)
   const [listening, setListening] = useState(false)
   const [micErr, setMicErr] = useState('')
+  const [plusOpen, setPlusOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const cameraRef = useRef<HTMLInputElement | null>(null)
+  const galleryRef = useRef<HTMLInputElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
+  const atBottomRef = useRef(true)
   const dictationRef = useRef<Dictation | null>(null)
   const micBaseRef = useRef('')
 
   const stepCount = activities.reduce((n, a) => n + a.steps.length, 0)
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' })
+    // Stick to the bottom only when the reader is already there — never yank
+    // the view down under someone who scrolled up to read.
+    if (atBottomRef.current) endRef.current?.scrollIntoView({ block: 'end' })
   }, [messages.length, busy, perm, stepCount, activities.length])
 
   // Tick a 1s clock while a turn is live, so the activity card's timer advances.
@@ -1183,9 +1233,10 @@ function Chat({
     return () => window.clearTimeout(id)
   }, [sending])
 
-  const pickFiles = (): void => {
+  const pick = (ref: { current: HTMLInputElement | null }): void => {
+    setPlusOpen(false)
     setAttachErr('')
-    fileRef.current?.click()
+    ref.current?.click()
   }
   const onFiles = async (e: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const files = Array.from(e.target.files ?? [])
@@ -1244,11 +1295,20 @@ function Chat({
     setDraft('')
     setAttachments([])
     setAttachErr('')
+    // Sending re-engages follow mode: the user expects to see their message land.
+    atBottomRef.current = true
+    requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: 'end' }))
   }
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+      >
         <Timeline messages={messages} activities={activities} now={now} />
         {perm && (
           <div className="self-start rounded-xl border p-3 text-sm" style={{ borderColor: 'hsl(var(--primary) / 0.5)', background: 'hsl(var(--panel))' }}>
@@ -1325,15 +1385,31 @@ function Chat({
           )}
           <div className="flex items-end gap-2 p-2">
             <input ref={fileRef} type="file" multiple className="hidden" onChange={(e) => void onFiles(e)} />
-            <button
-              onClick={pickFiles}
-              aria-label={t('attach.add')}
-              title={t('attach.add')}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border active:opacity-60"
-              style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--primary))' }}
-            >
-              <PaperclipIcon />
-            </button>
+            <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void onFiles(e)} />
+            <input ref={galleryRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void onFiles(e)} />
+            <div className="relative shrink-0">
+              {plusOpen && <div className="fixed inset-0 z-10" onClick={() => setPlusOpen(false)} />}
+              <button
+                onClick={() => setPlusOpen((o) => !o)}
+                aria-label={t('attach.add')}
+                title={t('attach.add')}
+                aria-expanded={plusOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-full border active:opacity-60"
+                style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--primary))' }}
+              >
+                <PlusIcon />
+              </button>
+              {plusOpen && (
+                <div
+                  className="absolute bottom-12 left-0 z-20 min-w-[210px] overflow-hidden rounded-xl border py-1"
+                  style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--panel))' }}
+                >
+                  <AttachOption icon={<PaperclipIcon />} label={t('attach.file')} onClick={() => pick(fileRef)} />
+                  {IS_TOUCH && <AttachOption icon={<CameraIcon />} label={t('attach.camera')} onClick={() => pick(cameraRef)} />}
+                  <AttachOption icon={<ImageIcon />} label={t('attach.gallery')} onClick={() => pick(galleryRef)} />
+                </div>
+              )}
+            </div>
             {voiceSupported() && (
               <button
                 onClick={() => void toggleMic()}
@@ -1353,7 +1429,9 @@ function Chat({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                // Enter inserts a newline (mobile keyboards); Ctrl/Cmd+Enter
+                // sends, for hardware keyboards. The send button does the rest.
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault()
                   submit()
                 }
@@ -1363,8 +1441,14 @@ function Chat({
               className="max-h-28 min-h-[40px] flex-1 resize-none rounded-2xl border bg-transparent px-3 py-2 text-sm"
               style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--fg))' }}
             />
-            <button onClick={submit} className="rounded-full px-4 py-2 text-sm font-medium" style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}>
-              {t('chat.send')}
+            <button
+              onClick={submit}
+              aria-label={t('chat.send')}
+              title={t('chat.send')}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:opacity-60"
+              style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}
+            >
+              <SendIcon />
             </button>
           </div>
         </div>
@@ -1374,6 +1458,20 @@ function Chat({
         </div>
       )}
     </div>
+  )
+}
+
+/** One row of the "+" attachment menu. */
+function AttachOption({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }): JSX.Element {
+  return (
+    <button
+      onClick={onClick}
+      className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm active:opacity-60"
+      style={{ color: 'hsl(var(--fg))' }}
+    >
+      <span style={{ color: 'hsl(var(--primary))' }}>{icon}</span>
+      {label}
+    </button>
   )
 }
 
@@ -1560,7 +1658,7 @@ function Bubble({ m }: { m: TranscriptMessage }): JSX.Element {
         <div className="mb-1 text-[10px] uppercase tracking-widest" style={{ color: 'hsl(var(--muted))' }}>
           {isUser ? t('role.you') : t('role.claude')}
         </div>
-        {m.text && (isUser ? <div className="whitespace-pre-wrap">{m.text}</div> : <Markdown text={m.text} />)}
+        {m.text && <Markdown text={m.text} />}
         {m.tools.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {m.tools.map((tool, j) => (

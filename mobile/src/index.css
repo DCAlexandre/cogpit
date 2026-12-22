@@ -133,7 +133,12 @@ html[data-scale='lg'] {
     border-bottom-left-radius: 4px;
   }
 
-  /* Rendered markdown inside assistant bubbles */
+  /* Rendered markdown inside chat bubbles. The bubble itself is pre-wrap (for
+     plain strings elsewhere); marked emits newlines between block tags, so the
+     markdown container must reset to normal or every tag break doubles up. */
+  .md {
+    white-space: normal;
+  }
   .md > :first-child {
     margin-top: 0;
   }
