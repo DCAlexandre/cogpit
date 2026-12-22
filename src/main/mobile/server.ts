@@ -11,7 +11,7 @@ import { readFile } from 'fs/promises'
 import { watchFile, unwatchFile } from 'fs'
 import { join, normalize, resolve, extname } from 'path'
 import { responder, type SecureChannel } from '../../shared/mobile/crypto'
-import type { Attachment, ClientMsg, ServerMsg } from '../../shared/mobile/messages'
+import type { Attachment, ChatMode, ClientMsg, ServerMsg } from '../../shared/mobile/messages'
 import { scanAll, readTranscript } from '../lib/sessions'
 import { claudeCodeAdapter } from '../adapters/claudeCode'
 import { liveDockSessions } from './dockState'
@@ -25,6 +25,8 @@ export interface InteractionEngine {
     cwd: string | null
     text: string
     attachments?: Attachment[]
+    mode?: ChatMode
+    model?: string | null
   }): void
   permission(conn: Conn, id: string, allow: boolean): void
   interrupt(conn: Conn): void
@@ -211,7 +213,9 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
             sessionId: msg.sessionId,
             cwd: msg.cwd,
             text: msg.text,
-            attachments: msg.attachments
+            attachments: msg.attachments,
+            mode: msg.mode,
+            model: msg.model
           })
         } else {
           conn.send({ t: 'error', message: 'interaction-unavailable' })

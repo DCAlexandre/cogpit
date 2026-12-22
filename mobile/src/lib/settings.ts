@@ -5,19 +5,27 @@
 export type Palette = 'amber' | 'pipboy' | 'rose'
 export type Scale = 'sm' | 'md' | 'lg'
 export type Language = 'auto' | 'fr' | 'en'
+/** Tool-permission behaviour while driving a session — auto by default. */
+export type ChatMode = 'auto' | 'manual'
+/** Model picker in the composer; 'default' = the session's own model. */
+export type ModelChoice = 'default' | 'opus' | 'sonnet' | 'haiku'
 
 export interface MobileSettings {
   palette: Palette
   scale: Scale
   language: Language
+  mode: ChatMode
+  model: ModelChoice
 }
 
 const KEY = 'cogpit.settings.v1'
-const DEFAULTS: MobileSettings = { palette: 'amber', scale: 'md', language: 'auto' }
+const DEFAULTS: MobileSettings = { palette: 'amber', scale: 'md', language: 'auto', mode: 'auto', model: 'default' }
 
 const PALETTES: Palette[] = ['amber', 'pipboy', 'rose']
 const SCALES: Scale[] = ['sm', 'md', 'lg']
 const LANGS: Language[] = ['auto', 'fr', 'en']
+const MODES: ChatMode[] = ['auto', 'manual']
+const MODELS: ModelChoice[] = ['default', 'opus', 'sonnet', 'haiku']
 
 export function loadSettings(): MobileSettings {
   try {
@@ -27,10 +35,26 @@ export function loadSettings(): MobileSettings {
     return {
       palette: PALETTES.includes(s.palette) ? s.palette : DEFAULTS.palette,
       scale: SCALES.includes(s.scale) ? s.scale : DEFAULTS.scale,
-      language: LANGS.includes(s.language) ? s.language : DEFAULTS.language
+      language: LANGS.includes(s.language) ? s.language : DEFAULTS.language,
+      mode: MODES.includes(s.mode) ? s.mode : DEFAULTS.mode,
+      model: MODELS.includes(s.model) ? s.model : DEFAULTS.model
     }
   } catch {
     return { ...DEFAULTS }
+  }
+}
+
+/** Map the composer's model picker to a concrete model id (null = default). */
+export function modelId(choice: ModelChoice): string | null {
+  switch (choice) {
+    case 'opus':
+      return 'claude-opus-4-8'
+    case 'sonnet':
+      return 'claude-sonnet-4-6'
+    case 'haiku':
+      return 'claude-haiku-4-5'
+    default:
+      return null
   }
 }
 
