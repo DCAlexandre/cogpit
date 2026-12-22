@@ -16,10 +16,22 @@ function num(v: unknown): number {
 
 /** Fold one assistant message's `usage` object into its model's running tally.
  *  Reads only the top-level counters (not the `iterations[]` mirror, which would
- *  double-count), and splits cache writes by TTL when the breakdown is present. */
-function accumulateUsage(byModel: Map<string, ModelUsageBucket>, msg: Record<string, unknown>): void {
+ *  double-count), and splits cache writes by TTL when the breakdown is present.
+ *  One API response is written as SEVERAL jsonl lines (one per content block),
+ *  each repeating the same `message.id` and the same usage object — measured at
+ *  2–2.5× overcount on real stores — so a given id is only counted once. */
+function accumulateUsage(
+  byModel: Map<string, ModelUsageBucket>,
+  seenIds: Set<string>,
+  msg: Record<string, unknown>
+): void {
   const usage = msg.usage as Record<string, unknown> | undefined
   if (!usage) return
+  const id = typeof msg.id === 'string' ? msg.id : null
+  if (id) {
+    if (seenIds.has(id)) return
+    seenIds.add(id)
+  }
   const model = typeof msg.model === 'string' && msg.model ? msg.model : 'unknown'
   let b = byModel.get(model)
   if (!b) {
@@ -76,6 +88,7 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
   const searchParts: string[] = []
   let searchLen = 0
   const usageByModel = new Map<string, ModelUsageBucket>()
+  const seenUsageIds = new Set<string>()
 
   const rl = createInterface({
     input: createReadStream(filePath, { encoding: 'utf8' }),
@@ -124,7 +137,7 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
           searchParts.push(chunk)
           searchLen += chunk.length
         }
-        if (type === 'assistant' && msg) accumulateUsage(usageByModel, msg)
+        if (type === 'assistant' && msg) accumulateUsage(usageByModel, seenUsageIds, msg)
       }
     }
   } finally {
