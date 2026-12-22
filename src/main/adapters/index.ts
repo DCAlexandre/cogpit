@@ -6,9 +6,10 @@
  */
 import type { ConnectorKind, SessionAdapter } from './types'
 import { claudeCodeAdapter } from './claudeCode'
+import { geminiAdapter } from './gemini'
 
 /** Every connector Cogpit knows about, in display/priority order. */
-export const CONNECTORS: SessionAdapter[] = [claudeCodeAdapter]
+export const CONNECTORS: SessionAdapter[] = [claudeCodeAdapter, geminiAdapter]
 
 /** Connector metadata safe to send across IPC (no functions). */
 export interface ConnectorInfo {
