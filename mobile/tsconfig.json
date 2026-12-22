@@ -13,6 +13,11 @@
     "strict": true,
     "noUnusedLocals": false,
     "noUnusedParameters": false,
+    // The pnpm workspace hosts two vite majors (the desktop root is pinned to
+    // vite 5 by electron-vite 2). Hoisting makes @vitejs/plugin-react type
+    // itself against the ROOT copy — pin `vite` types to this package's own.
+    "baseUrl": ".",
+    "paths": { "vite": ["./node_modules/vite"] },
     "types": ["vite/client"]
   },
   "include": ["src", "vite.config.ts", "capacitor.config.ts"]
