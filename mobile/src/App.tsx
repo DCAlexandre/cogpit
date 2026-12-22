@@ -4,6 +4,7 @@ import { targetFromUrl, type Target } from './lib/target'
 import { isNative, scanQr } from './lib/qr'
 import type { Attachment, ScanPayload } from './protocol/messages'
 import type { SessionSummary, TranscriptMessage } from './protocol/types'
+import { buildProjectTree, type ProjectTreeNode } from './lib/projectTree'
 import { t, relTime } from './lib/i18n'
 import { Markdown } from './lib/markdown'
 import {
@@ -72,14 +73,6 @@ function hostOf(wsUrl: string): string {
   } catch {
     return wsUrl
   }
-}
-
-/** Show the tail of a long absolute path (…/parent/leaf) so it fits on one line. */
-function shortPath(p: string | null): string {
-  if (!p) return ''
-  const parts = p.split(/[\\/]/).filter(Boolean)
-  if (parts.length <= 2) return p
-  return '…/' + parts.slice(-2).join('/')
 }
 
 function compareRecent(a: SessionSummary, b: SessionSummary): number {
@@ -677,38 +670,121 @@ function Home({
 
       <SectionLabel>{t('projects.title')}</SectionLabel>
       {groups.length === 0 && <Empty>{t('projects.empty')}</Empty>}
-      {groups.map((g) => (
-        <ProjectRow key={g.key} g={g} onOpen={() => onOpenProject(g.key)} />
-      ))}
+      <ProjectTree groups={groups} onOpenProject={onOpenProject} />
     </div>
   )
 }
 
-function ProjectRow({ g, onOpen }: { g: Group; onOpen: () => void }): JSX.Element {
-  const n = g.sessions.length
+/** Projects as a collapsible folder tree — same arrangement as the desktop
+ *  sidebar (shared prefix stripped, sorted by name). See lib/projectTree.ts. */
+function ProjectTree({
+  groups,
+  onOpenProject
+}: {
+  groups: Group[]
+  onOpenProject: (key: string) => void
+}): JSX.Element {
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const tree = buildProjectTree(
+    groups.map((g) => ({
+      key: g.key,
+      name: g.name,
+      path: g.path,
+      count: g.sessions.length,
+      lastActivity: g.lastActivity
+    })),
+    t('projects.others')
+  )
+  const toggle = (id: string): void =>
+    setCollapsed((cur) => {
+      const next = new Set(cur)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   return (
-    <button
-      onClick={onOpen}
-      className="flex w-full items-center gap-3 border-b px-4 py-3 text-left active:opacity-70"
-      style={{ borderColor: 'hsl(var(--border) / 0.3)' }}
-    >
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold" style={{ color: 'hsl(var(--primary) / 0.95)' }}>
-          {g.name}
-        </div>
-        <div className="mt-0.5 text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
-          {n} {n === 1 ? t('projects.convo') : t('projects.convos')} · {relTime(g.lastActivity)}
-        </div>
-        {g.path && (
-          <div className="mt-0.5 truncate text-[10px]" style={{ color: 'hsl(var(--muted) / 0.7)' }}>
-            {shortPath(g.path)}
-          </div>
+    <>
+      {tree.map((node) => (
+        <TreeRow key={node.id} node={node} depth={0} collapsed={collapsed} onToggle={toggle} onOpenProject={onOpenProject} />
+      ))}
+    </>
+  )
+}
+
+function TreeRow({
+  node,
+  depth,
+  collapsed,
+  onToggle,
+  onOpenProject
+}: {
+  node: ProjectTreeNode
+  depth: number
+  collapsed: Set<string>
+  onToggle: (id: string) => void
+  onOpenProject: (key: string) => void
+}): JSX.Element {
+  const hasChildren = node.children.length > 0
+  const isOpen = !collapsed.has(node.id)
+  const proj = node.project
+  const n = node.count
+  const onTap = (): void => {
+    if (proj) onOpenProject(proj.key)
+    else if (hasChildren) onToggle(node.id)
+  }
+  return (
+    <>
+      <div
+        className="flex items-center border-b"
+        style={{ borderColor: 'hsl(var(--border) / 0.3)', paddingLeft: depth * 14 + 8 }}
+      >
+        {hasChildren ? (
+          <button
+            onClick={() => onToggle(node.id)}
+            aria-label={isOpen ? t('tree.collapse') : t('tree.expand')}
+            className="flex h-10 w-7 shrink-0 items-center justify-center text-base active:opacity-70"
+            style={{ color: 'hsl(var(--muted))' }}
+          >
+            <span style={{ display: 'inline-block', transition: 'transform .15s', transform: isOpen ? 'rotate(90deg)' : 'none' }}>
+              ›
+            </span>
+          </button>
+        ) : (
+          <span className="w-7 shrink-0" />
         )}
+
+        <button onClick={onTap} className="flex min-w-0 flex-1 items-center gap-2 py-2.5 pr-3 text-left active:opacity-70">
+          <span className="min-w-0 flex-1">
+            <span
+              className="block truncate text-sm"
+              style={{ color: proj ? 'hsl(var(--primary) / 0.95)' : 'hsl(var(--fg))', fontWeight: proj ? 600 : 500 }}
+            >
+              {node.name}
+            </span>
+            {proj && (
+              <span className="mt-0.5 block truncate text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+                {n} {n === 1 ? t('projects.convo') : t('projects.convos')} · {relTime(proj.lastActivity)}
+              </span>
+            )}
+          </span>
+          {proj ? (
+            <span className="shrink-0 text-lg" style={{ color: 'hsl(var(--muted))' }}>
+              ›
+            </span>
+          ) : (
+            <span className="shrink-0 font-mono text-[11px] tabular-nums" style={{ color: 'hsl(var(--muted) / 0.7)' }}>
+              {n}
+            </span>
+          )}
+        </button>
       </div>
-      <span className="shrink-0 text-lg" style={{ color: 'hsl(var(--muted))' }}>
-        ›
-      </span>
-    </button>
+
+      {hasChildren &&
+        isOpen &&
+        node.children.map((c) => (
+          <TreeRow key={c.id} node={c} depth={depth + 1} collapsed={collapsed} onToggle={onToggle} onOpenProject={onOpenProject} />
+        ))}
+    </>
   )
 }
 

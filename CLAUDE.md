@@ -87,6 +87,14 @@ change must never kill those sessions out from under them.
 - **Implement every change in a git worktree, never in the live checkout.** Editing the
   live checkout under `pnpm start` triggers Vite HMR (or an electron-vite restart) in the
   running app. Create a worktree, work there, and never run `pnpm start` in it.
+- **Always create worktrees under `.claude/worktrees/<name>`** (gitignored) — never as
+  sibling dirs next to the repo, which pile up and get forgotten. The Vite renderer root is
+  `src/renderer` and the main/preload entries are scoped to `src/main|preload`, so a worktree
+  nested at `.claude/worktrees/` sits outside every watched root → it won't trigger HMR in the
+  running app. Once the PR merges, clean up: `git worktree remove <path>` + delete the branch.
+  On Windows, if you junction `node_modules` into the worktree, delete the junction first
+  (`cmd /c rmdir <link>`, not `rmdir /s`) before removing the worktree, so the recursive delete
+  can't follow it into the live `node_modules`.
 - **Deliver as a PR + short report.** The maintainer merges and restarts Cogpit at a
   natural break (between Claude turns, not mid-turn). That restart is the only disruption,
   and it is on their schedule.

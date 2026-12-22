@@ -108,14 +108,17 @@ export function SessionPanel({ session, ideName, onClose, onResume, onPatch, onT
 
       {/* Action bar */}
       <div className="flex items-center gap-1.5 border-b border-border bg-background/40 px-3 py-2">
-        <Button
-          size="sm"
-          data-testid="resume-btn"
-          className="gap-1.5 uppercase tracking-wider"
-          onClick={() => onResume(session)}
-        >
-          <Play className="h-3.5 w-3.5" /> {t('panel.resume')}
-        </Button>
+        {/* Sub-agent transcripts are preview-only — they can't be resumed. */}
+        {!session.isAgent && (
+          <Button
+            size="sm"
+            data-testid="resume-btn"
+            className="gap-1.5 uppercase tracking-wider"
+            onClick={() => onResume(session)}
+          >
+            <Play className="h-3.5 w-3.5" /> {t('panel.resume')}
+          </Button>
+        )}
         <Button
           size="icon"
           variant="ghost"

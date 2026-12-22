@@ -324,6 +324,14 @@ export default function App(): JSX.Element {
       cur ? { ...cur, sessions: cur.sessions.map((s) => (s.id === id ? { ...s, ...patch } : s)) } : cur
     )
     setSelected((cur) => (cur && cur.id === id ? { ...cur, ...patch } : cur))
+    // A rename must also follow the live session into the dock. The dock tab keeps
+    // its own title (captured at open time + persisted), so without this the tile
+    // keeps the old name after a rename while the list/panel update. See TerminalDock.
+    if (patch.displayTitle !== undefined) {
+      setTerminals((cur) =>
+        cur.map((term) => (term.sessionId === id ? { ...term, title: patch.displayTitle as string } : term))
+      )
+    }
   }, [])
 
   const removeLocally = useCallback((ids: Set<string>) => {
@@ -670,7 +678,11 @@ export default function App(): JSX.Element {
       const cwd = sessionCwd(s)
       return [
         { label: t('menu.viewDetails'), icon: <PanelRight className="h-3.5 w-3.5" />, onClick: () => setSelected(s) },
-        { label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) },
+        // Sub-agent transcripts aren't resumable (no `claude --resume agent-*`), so
+        // offer resume only for real sessions — the agent row stays preview-only.
+        ...(s.isAgent
+          ? []
+          : [{ label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) }]),
         { separator: true },
         { label: t('menu.rename'), icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => setRenaming(s) },
         { label: s.pinned ? t('menu.unpin') : t('menu.pin'), icon: <Pin className="h-3.5 w-3.5" />, onClick: () => setCustomFlag(s, 'pinned') },
