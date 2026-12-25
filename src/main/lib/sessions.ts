@@ -1,8 +1,7 @@
 import { readdir, stat } from 'fs/promises'
 import { join, basename } from 'path'
 import { guessProjectLabel } from './claudePaths'
-import { createReadStream, type Dirent } from 'fs'
-import { createInterface } from 'readline'
+import { type Dirent } from 'fs'
 import type { ParsedSession, SessionAdapter } from '../adapters/types'
 import { getCached, putCached, pruneCache, flushCache } from './cache'
 import { getCustom, getHiddenProjects, loadMeta, type SessionCustom } from './meta'
@@ -270,64 +269,5 @@ export async function scanAll(adapters: SessionAdapter[]): Promise<ScanResult> {
   }
 }
 
-export interface TranscriptMessage {
-  role: 'user' | 'assistant' | 'system'
-  text: string
-  timestamp: string | null
-  tools: string[]
-}
-
-/**
- * Read a session into a lightweight, display-ready transcript: user/assistant
- * turns with their text and the names of any tools the assistant invoked.
- * Capped so an enormous session can't freeze the UI.
- */
-export async function readTranscript(filePath: string, maxMessages = 2000): Promise<TranscriptMessage[]> {
-  const messages: TranscriptMessage[] = []
-  const rl = createInterface({
-    input: createReadStream(filePath, { encoding: 'utf8' }),
-    crlfDelay: Infinity
-  })
-  try {
-    for await (const line of rl) {
-      if (!line || messages.length >= maxMessages) continue
-      let d: Record<string, unknown>
-      try {
-        d = JSON.parse(line)
-      } catch {
-        continue
-      }
-      const type = d.type as string | undefined
-      if (type !== 'user' && type !== 'assistant') continue
-      const msg = d.message as Record<string, unknown> | undefined
-      if (!msg) continue
-
-      const texts: string[] = []
-      const tools: string[] = []
-      const content = msg.content
-      if (typeof content === 'string') {
-        texts.push(content)
-      } else if (Array.isArray(content)) {
-        for (const block of content) {
-          if (!block || typeof block !== 'object') continue
-          const b = block as Record<string, unknown>
-          if (b.type === 'text' && typeof b.text === 'string') texts.push(b.text)
-          else if (b.type === 'tool_use' && typeof b.name === 'string') tools.push(b.name)
-          // tool_result blocks are noise in a chat view — skip them (a turn that is
-          // only a tool result then has no text/tools and is dropped below).
-        }
-      }
-      const text = texts.join('\n').trim()
-      if (!text && tools.length === 0) continue
-      messages.push({
-        role: type,
-        text,
-        timestamp: typeof d.timestamp === 'string' ? d.timestamp : null,
-        tools
-      })
-    }
-  } finally {
-    rl.close()
-  }
-  return messages
-}
+// Transcript reading is format-specific, so it lives with each adapter — see
+// `readTranscriptFor` in `../adapters` and `TranscriptMessage` in `../adapters/types`.

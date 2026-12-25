@@ -4,11 +4,13 @@
  * CLI (Codex, Gemini) or a managed local model (Ollama) = append its adapter here
  * — nothing else hardcodes a specific connector.
  */
-import type { ConnectorKind, SessionAdapter } from './types'
+import { resolve } from 'path'
+import type { ConnectorKind, SessionAdapter, TranscriptMessage } from './types'
 import { claudeCodeAdapter } from './claudeCode'
+import { geminiAdapter } from './gemini'
 
 /** Every connector Cogpit knows about, in display/priority order. */
-export const CONNECTORS: SessionAdapter[] = [claudeCodeAdapter]
+export const CONNECTORS: SessionAdapter[] = [claudeCodeAdapter, geminiAdapter]
 
 /** Connector metadata safe to send across IPC (no functions). */
 export interface ConnectorInfo {
@@ -35,4 +37,31 @@ export function connectorById(id: string | undefined): SessionAdapter | undefine
  *  behaviour identical). Prefers the first available, else the first registered. */
 export function defaultConnector(): SessionAdapter {
   return availableConnectors()[0] ?? CONNECTORS[0]
+}
+
+/** Case/separator-insensitive "is `path` inside `root`" for Windows + POSIX. */
+function isUnder(path: string, root: string): boolean {
+  const p = resolve(path).toLowerCase()
+  const r = resolve(root).toLowerCase()
+  return p === r || p.startsWith(r.endsWith('\\') || r.endsWith('/') ? r : r + '\\') || p.startsWith(r + '/')
+}
+
+/** The connector whose store contains the given file. Paths outside every known
+ *  root (e.g. previews of trashed files) fall back to Claude Code — the only
+ *  connector whose files ever reach the trash. */
+export function adapterForPath(filePath: string): SessionAdapter {
+  for (const c of CONNECTORS) {
+    try {
+      if (isUnder(filePath, c.rootDir())) return c
+    } catch {
+      /* a connector with an unresolvable root can't own the file */
+    }
+  }
+  return claudeCodeAdapter
+}
+
+/** Read a transcript through the connector that owns the file — each CLI has
+ *  its own on-disk format, so the reader must be the adapter's. */
+export function readTranscriptFor(filePath: string, maxMessages?: number): Promise<TranscriptMessage[]> {
+  return adapterForPath(filePath).readTranscript(filePath, maxMessages)
 }

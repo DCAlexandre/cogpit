@@ -12,8 +12,11 @@ import { watchFile, unwatchFile } from 'fs'
 import { join, normalize, resolve, extname } from 'path'
 import { responder, type SecureChannel } from '../../shared/mobile/crypto'
 import type { Attachment, ChatMode, ClientMsg, ServerMsg } from '../../shared/mobile/messages'
-import { scanAll, readTranscript } from '../lib/sessions'
+import { scanAll } from '../lib/sessions'
 import { claudeCodeAdapter } from '../adapters/claudeCode'
+// The phone bridge is Claude-only (scan + file checks scoped to the Claude
+// root), so transcripts go straight through the Claude adapter's reader.
+const readTranscript = claudeCodeAdapter.readTranscript
 import { liveDockSessions } from './dockState'
 import { logger } from '../lib/logger'
 

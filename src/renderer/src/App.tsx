@@ -678,11 +678,11 @@ export default function App(): JSX.Element {
       const cwd = sessionCwd(s)
       return [
         { label: t('menu.viewDetails'), icon: <PanelRight className="h-3.5 w-3.5" />, onClick: () => setSelected(s) },
-        // Sub-agent transcripts aren't resumable (no `claude --resume agent-*`), so
-        // offer resume only for real sessions — the agent row stays preview-only.
-        ...(s.isAgent
-          ? []
-          : [{ label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) }]),
+        // Offer resume only when the owning CLI can reopen the conversation —
+        // sub-agent transcripts and Antigravity sessions stay preview-only.
+        ...(s.resumable
+          ? [{ label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) }]
+          : []),
         { separator: true },
         { label: t('menu.rename'), icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => setRenaming(s) },
         { label: s.pinned ? t('menu.unpin') : t('menu.pin'), icon: <Pin className="h-3.5 w-3.5" />, onClick: () => setCustomFlag(s, 'pinned') },
