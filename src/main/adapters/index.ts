@@ -8,9 +8,10 @@ import { resolve } from 'path'
 import type { ConnectorKind, SessionAdapter, TranscriptMessage } from './types'
 import { claudeCodeAdapter } from './claudeCode'
 import { geminiAdapter } from './gemini'
+import { codexAdapter } from './codex'
 
 /** Every connector Cogpit knows about, in display/priority order. */
-export const CONNECTORS: SessionAdapter[] = [claudeCodeAdapter, geminiAdapter]
+export const CONNECTORS: SessionAdapter[] = [claudeCodeAdapter, geminiAdapter, codexAdapter]
 
 /** Connector metadata safe to send across IPC (no functions). */
 export interface ConnectorInfo {
