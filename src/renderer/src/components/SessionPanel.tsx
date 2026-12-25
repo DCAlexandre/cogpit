@@ -7,6 +7,7 @@ import { Badge } from './ui/badge'
 import { TranscriptView } from './TranscriptView'
 import { cn } from '@/lib/utils'
 import { formatBytes, formatDateTime, formatTokens, formatUsd } from '@/lib/format'
+import { ConnectorIcon, connectorMeta } from '@/lib/connectors'
 import { useT } from '@/lib/i18n'
 
 type Tab = 'apercu' | 'infos'
@@ -93,6 +94,9 @@ export function SessionPanel({ session, ideName, onClose, onResume, onPatch, onT
           )}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Badge variant="muted">{session.projectName}</Badge>
+            <Badge variant="outline">
+              <ConnectorIcon id={session.connectorId} className="h-3 w-3" /> {connectorMeta(session.connectorId).label}
+            </Badge>
             {session.gitBranch && session.gitBranch !== 'HEAD' && (
               <Badge variant="accent">
                 <GitBranch className="h-3 w-3" /> {session.gitBranch}
@@ -177,7 +181,7 @@ export function SessionPanel({ session, ideName, onClose, onResume, onPatch, onT
       {/* Body */}
       <div className="relative flex-1 overflow-hidden">
         <div className={cn('absolute inset-0 overflow-y-auto', tab !== 'apercu' && 'hidden')}>
-          <TranscriptView filePath={session.filePath} />
+          <TranscriptView filePath={session.filePath} assistantLabel={connectorMeta(session.connectorId).label} />
         </div>
         <div className={cn('absolute inset-0 overflow-y-auto p-4', tab !== 'infos' && 'hidden')}>
           <DetailsTab session={session} onDelete={() => onDelete(session)} />

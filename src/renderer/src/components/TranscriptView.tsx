@@ -6,7 +6,14 @@ import { Markdown } from './Markdown'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
-export function TranscriptView({ filePath }: { filePath: string }): JSX.Element {
+export function TranscriptView({
+  filePath,
+  assistantLabel
+}: {
+  filePath: string
+  /** Role label for assistant turns — the owning connector's name (default Claude). */
+  assistantLabel?: string
+}): JSX.Element {
   const t = useT()
   const [messages, setMessages] = useState<TranscriptMessage[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -53,7 +60,7 @@ export function TranscriptView({ filePath }: { filePath: string }): JSX.Element 
               <TerminalIcon className="h-3.5 w-3.5 text-patina" />
             )}
             <span className="font-medium uppercase tracking-wide">
-              {m.role === 'user' ? t('transcript.roleUser') : t('transcript.roleAssistant')}
+              {m.role === 'user' ? t('transcript.roleUser') : assistantLabel ?? t('transcript.roleAssistant')}
             </span>
           </div>
           {m.text && <Markdown text={m.text} />}

@@ -20,15 +20,34 @@ export interface ConnectorInfo {
   label: string
   kind: ConnectorKind
   available: boolean
+  /** User toggle (Settings): disabled connectors are neither scanned nor offered. */
+  enabled: boolean
+  /** A NEW session can be started here (CLI on PATH / managed engine ready). */
+  launchable: boolean
 }
 
-export function connectorInfos(): ConnectorInfo[] {
-  return CONNECTORS.map((c) => ({ id: c.id, label: c.label, kind: c.kind, available: c.available() }))
+export function connectorInfos(disabled: ReadonlySet<string> = new Set()): ConnectorInfo[] {
+  return CONNECTORS.map((c) => ({
+    id: c.id,
+    label: c.label,
+    kind: c.kind,
+    available: c.available(),
+    enabled: !disabled.has(c.id),
+    launchable: c.canLaunch?.() ?? true
+  }))
 }
 
 /** Connectors usable on this machine right now (scanned + offered in the UI). */
 export function availableConnectors(): SessionAdapter[] {
   return CONNECTORS.filter((c) => c.available())
+}
+
+/** Available connectors minus the user-disabled ones. The guard mirrors the
+ *  Settings rule (at least one connector stays enabled): if a stale setting
+ *  would disable everything, ignore it rather than scan nothing. */
+export function enabledConnectors(disabled: ReadonlySet<string>): SessionAdapter[] {
+  const list = availableConnectors().filter((c) => !disabled.has(c.id))
+  return list.length > 0 ? list : availableConnectors()
 }
 
 export function connectorById(id: string | undefined): SessionAdapter | undefined {

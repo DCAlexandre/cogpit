@@ -35,7 +35,7 @@ const settings = {
       'Affiche les sessions en cours comme une messagerie (pilotées via l’Agent SDK) au lieu du terminal.',
     'settings.ollama': 'IA locale (Ollama)',
     'settings.ollamaHint':
-      'Conversations avec un modèle local servi par Ollama : Cogpit gère lui-même le fil de discussion (clic droit sur un projet → « Nouvelle conversation IA locale »).',
+      'Conversations avec un modèle local servi par Ollama : Cogpit gère lui-même le fil de discussion. Ollama apparaît comme choix dans « Nouvelle conversation ».',
     'settings.ollamaUrl': 'Endpoint',
     'settings.ollamaModel': 'Modèle par défaut',
     'settings.ollamaModelNone': '— choisir un modèle —',
@@ -49,6 +49,8 @@ const settings = {
     'settings.connectorManaged': 'géré',
     'settings.connectorReady': 'détecté',
     'settings.connectorUnavailable': 'indisponible',
+    'settings.connectorOff': 'désactivé',
+    'settings.connectorLastHint': 'Au moins un connecteur doit rester actif.',
     'settings.sessionsFolder': 'Dossier des sessions',
     'settings.version': 'Version'
   },
@@ -87,7 +89,7 @@ const settings = {
       'Show running sessions as a chat (driven via the Agent SDK) instead of the terminal.',
     'settings.ollama': 'Local AI (Ollama)',
     'settings.ollamaHint':
-      'Chat with a local model served by Ollama: Cogpit manages the conversation itself (right-click a project → “New local AI chat”).',
+      'Chat with a local model served by Ollama: Cogpit manages the conversation itself. Ollama shows up as a choice in “New conversation”.',
     'settings.ollamaUrl': 'Endpoint',
     'settings.ollamaModel': 'Default model',
     'settings.ollamaModelNone': '— pick a model —',
@@ -101,6 +103,8 @@ const settings = {
     'settings.connectorManaged': 'managed',
     'settings.connectorReady': 'detected',
     'settings.connectorUnavailable': 'unavailable',
+    'settings.connectorOff': 'disabled',
+    'settings.connectorLastHint': 'At least one connector must stay enabled.',
     'settings.sessionsFolder': 'Sessions folder',
     'settings.version': 'Version'
   }

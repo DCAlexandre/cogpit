@@ -40,7 +40,7 @@ function ok(cond: boolean, msg: string): void {
 // ---- fixture: <root>/2026/12/24/rollout-....jsonl -------------------------
 const root = mkdtempSync(join(tmpdir(), 'cogpit-codex-'))
 process.env.COGPIT_CODEX_ROOT = root
-process.env.COGPIT_CODEX_CLI = '1' // pretend the CLI is installed
+process.env.COGPIT_BIN_CODEX = '1' // pretend the CLI is installed
 const day = join(root, '2026', '12', '24')
 mkdirSync(day, { recursive: true })
 
@@ -136,10 +136,10 @@ async function main(): Promise<void> {
   ok(msgs[3].role === 'assistant' && msgs[3].tools.length === 0, 'later answer has no stale chips')
 
   console.log('resumable — PATH detection override')
-  process.env.COGPIT_CODEX_CLI = '0'
+  process.env.COGPIT_BIN_CODEX = '0'
   const again = await codexAdapter.parse(file, '2026')
   ok(again.session.resumable === false, 'resumable false when the CLI is missing')
-  process.env.COGPIT_CODEX_CLI = '1'
+  process.env.COGPIT_BIN_CODEX = '1'
 
   console.log('specs')
   const r = codexAdapter.resumeSpec(session)

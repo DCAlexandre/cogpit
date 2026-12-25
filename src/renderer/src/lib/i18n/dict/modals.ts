@@ -13,8 +13,9 @@ const modals = {
     'trash.deleteForever': 'Supprimer définitivement',
     // NewSessionModal
     'newsession.title': 'Nouvelle session',
-    'newsession.introBefore': 'Lance',
-    'newsession.introAfter': 'dans le dossier de ton choix.',
+    'newsession.intro': 'Choisis le dossier de travail — puis le CLI, si plusieurs sont actifs.',
+    // ConnectorPickModal
+    'connectorpick.title': 'Avec quel agent ?',
     'newsession.browse': 'Parcourir un dossier…',
     'newsession.recentProjects': 'projets récents',
     'newsession.filterPlaceholder': 'filtrer…',
@@ -39,8 +40,9 @@ const modals = {
     'trash.deleteForever': 'Delete permanently',
     // NewSessionModal
     'newsession.title': 'New session',
-    'newsession.introBefore': 'Run',
-    'newsession.introAfter': 'in the folder of your choice.',
+    'newsession.intro': 'Pick the working folder — then the CLI, when several are enabled.',
+    // ConnectorPickModal
+    'connectorpick.title': 'Which agent?',
     'newsession.browse': 'Browse a folder…',
     'newsession.recentProjects': 'recent projects',
     'newsession.filterPlaceholder': 'filter…',

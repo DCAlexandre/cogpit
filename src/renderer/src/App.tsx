@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Cpu, Eye, EyeOff, PanelRight } from 'lucide-react'
+import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff, PanelRight } from 'lucide-react'
 import type { AppInfo, ProjectSummary, ScanResult, Settings, SessionState, SessionSummary, TerminalTarget } from '@shared/types'
 import { applyTheme, applyAppearance } from './lib/theme'
 import { LocaleContext, resolveLocale, deviceLocale, translate, type TFunc } from './lib/i18n'
@@ -12,6 +12,7 @@ import { StatsBar } from './components/StatsBar'
 import { SettingsModal } from './components/SettingsModal'
 import { TrashModal } from './components/TrashModal'
 import { NewSessionModal } from './components/NewSessionModal'
+import { ConnectorPickModal } from './components/ConnectorPickModal'
 import { TerminalDock, type OpenTerminal } from './components/TerminalDock'
 import { BootSequence } from './components/BootSequence'
 import { RenameModal } from './components/RenameModal'
@@ -46,6 +47,8 @@ export default function App(): JSX.Element {
   const [showTrash, setShowTrash] = useState(false)
   const [showNew, setShowNew] = useState(false)
   const [renaming, setRenaming] = useState<SessionSummary | null>(null)
+  // Folder waiting for a connector choice (new-conversation picker), or null.
+  const [connectorPick, setConnectorPick] = useState<string | null>(null)
   const [menu, setMenu] = useState<
     | { kind: 'session'; session: SessionSummary; x: number; y: number }
     | { kind: 'project'; project: ProjectSummary; x: number; y: number }
@@ -232,10 +235,12 @@ export default function App(): JSX.Element {
 
     const owned = new Set(cur.map((term) => term.sessionId).filter(Boolean) as string[])
     // Conversations no tab owns yet, newest first (so the newest gets first pick).
-    // Blank "new" tabs run the Claude CLI — only Claude conversations may adopt
-    // them (a managed Ollama chat born in the same folder must never steal one).
+    // A blank "new" tab may only adopt a conversation from ITS OWN connector
+    // (a managed Ollama chat born in the same folder must never steal one, and a
+    // gemini tab must not grab a claude conversation).
+    const tabConnector = (term: OpenTerminal): string => term.target.connectorId ?? 'claude-code'
     const fresh = scan.sessions
-      .filter((s) => s.connectorId === 'claude-code' && !!s.cwd && !owned.has(s.id))
+      .filter((s) => !!s.cwd && s.connectorId !== 'ollama' && !owned.has(s.id))
       .map((s) => ({ s, born: s.createdAt ? Date.parse(s.createdAt) : NaN }))
       .filter(({ born }) => Number.isFinite(born))
       .sort((a, b) => b.born - a.born)
@@ -246,7 +251,7 @@ export default function App(): JSX.Element {
     for (const { s, born } of fresh) {
       let pick: OpenTerminal | null = null
       for (const term of pending) {
-        if (takenTabs.has(term.key) || term.target.cwd !== s.cwd) continue
+        if (takenTabs.has(term.key) || term.target.cwd !== s.cwd || tabConnector(term) !== s.connectorId) continue
         const opened = term.openedAt ?? 0
         if (opened - SKEW > born) continue // tab opened well after the session → not it
         if (!pick || opened > (pick.openedAt ?? 0)) pick = term // most recently opened wins
@@ -301,21 +306,34 @@ export default function App(): JSX.Element {
     return () => clearTimeout(t)
   }, [query])
 
-  const patchSettings = useCallback((patch: Partial<Settings>) => {
-    setSettings((cur) => {
-      const next = cur ? { ...cur, ...patch } : cur
-      if (next) applyAppearance(next)
-      return next
-    })
-    void window.api.setSettings(patch)
-    if (patch.showAgents !== undefined || patch.showHidden !== undefined) {
-      setFilters((f) => ({
-        ...f,
-        showAgents: patch.showAgents ?? f.showAgents,
-        showHidden: patch.showHidden ?? f.showHidden
-      }))
-    }
-  }, [])
+  const patchSettings = useCallback(
+    (patch: Partial<Settings>) => {
+      setSettings((cur) => {
+        const next = cur ? { ...cur, ...patch } : cur
+        if (next) applyAppearance(next)
+        return next
+      })
+      const saved = window.api.setSettings(patch)
+      if (patch.showAgents !== undefined || patch.showHidden !== undefined) {
+        setFilters((f) => ({
+          ...f,
+          showAgents: patch.showAgents ?? f.showAgents,
+          showHidden: patch.showHidden ?? f.showHidden
+        }))
+      }
+      // Toggling connectors changes what the main process scans and offers —
+      // refresh both once the setting has landed there.
+      if (patch.disabledConnectors !== undefined) {
+        void saved.then(async () => {
+          setAppInfo(await window.api.info())
+          await rescan()
+        })
+      } else {
+        void saved
+      }
+    },
+    [rescan]
+  )
 
   const onFilterChange = useCallback(
     (patch: Partial<Filters>) => {
@@ -426,10 +444,10 @@ export default function App(): JSX.Element {
   )
 
   const launchNew = useCallback(
-    (cwd: string) => {
-      window.api.log('info', 'new-session', cwd, { integrated: effectiveIntegrated })
-      if (effectiveIntegrated) openTerminal({ kind: 'new', cwd }, basename(cwd))
-      else void window.api.openExternal({ kind: 'new', cwd })
+    (cwd: string, connectorId?: string) => {
+      window.api.log('info', 'new-session', cwd, { integrated: effectiveIntegrated, connectorId })
+      if (effectiveIntegrated) openTerminal({ kind: 'new', cwd, connectorId }, basename(cwd))
+      else void window.api.openExternal({ kind: 'new', cwd, connectorId })
     },
     [effectiveIntegrated, openTerminal]
   )
@@ -487,6 +505,35 @@ export default function App(): JSX.Element {
       }
     },
     [settings, openTerminal, rescan, t]
+  )
+
+  // Connectors a new conversation can start on: enabled in Settings AND able to
+  // launch here (CLI on PATH / managed engine). Claude is the floor fallback.
+  const launchableConnectors = useMemo(
+    () => (appInfo?.connectors ?? []).filter((c) => c.enabled && c.launchable),
+    [appInfo]
+  )
+
+  /** Run a new conversation in `cwd` with a specific connector. */
+  const launchWith = useCallback(
+    (connectorId: string, cwd: string) => {
+      if (connectorId === 'ollama') void launchOllama(cwd)
+      else launchNew(cwd, connectorId)
+    },
+    [launchNew, launchOllama]
+  )
+
+  /** Entry point for every "New conversation": asks which CLI when several are
+   *  usable, launches straight away when only one is. */
+  const startNew = useCallback(
+    (cwd: string) => {
+      if (launchableConnectors.length > 1) {
+        setConnectorPick(cwd)
+        return
+      }
+      launchWith(launchableConnectors[0]?.id ?? 'claude-code', cwd)
+    },
+    [launchableConnectors, launchWith]
   )
 
   const liveIds = useMemo(
@@ -733,7 +780,7 @@ export default function App(): JSX.Element {
       // metadata, so offer the terminal-level actions only.
       const cwd = menu.term.target.cwd ?? null
       return [
-        { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => cwd && launchNew(cwd), disabled: !cwd },
+        { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => cwd && startNew(cwd), disabled: !cwd },
         { separator: true },
         { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openPath(cwd), disabled: !cwd },
         ...(ideName ? [{ label: t('menu.openInIde'), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => cwd && window.api.openInIde(cwd), disabled: !cwd }] : []),
@@ -765,9 +812,9 @@ export default function App(): JSX.Element {
     }
     const p = menu.project
     return [
-      { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => p.cwd && launchNew(p.cwd), disabled: !p.cwd },
-      // Managed local-model chat (Ollama) — Cogpit runs the conversation itself.
-      { label: t('menu.newLocalChat'), icon: <Cpu className="h-3.5 w-3.5" />, onClick: () => p.cwd && void launchOllama(p.cwd), disabled: !p.cwd },
+      // One entry for every connector: the picker asks which CLI when several
+      // are enabled (Ollama included — the old dedicated item merged into it).
+      { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => p.cwd && startNew(p.cwd), disabled: !p.cwd },
       { separator: true },
       { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openPath(p.cwd), disabled: !p.cwd },
       ...(ideName ? [{ label: t('menu.openInIde'), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openInIde(p.cwd as string), disabled: !p.cwd }] : []),
@@ -913,7 +960,14 @@ export default function App(): JSX.Element {
         open={showNew}
         onClose={() => setShowNew(false)}
         projects={scan?.projects ?? []}
-        onLaunch={launchNew}
+        onLaunch={startNew}
+      />
+      <ConnectorPickModal
+        open={connectorPick !== null}
+        onClose={() => setConnectorPick(null)}
+        cwd={connectorPick}
+        connectors={launchableConnectors}
+        onPick={(id) => connectorPick && launchWith(id, connectorPick)}
       />
       <RenameModal session={renaming} onClose={() => setRenaming(null)} onSave={renameSession} />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={() => setMenu(null)} />}

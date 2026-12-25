@@ -4,6 +4,7 @@ import type { SessionSummary } from '@shared/types'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 import { formatBytes, formatRelative } from '@/lib/format'
+import { ConnectorIcon, connectorMeta } from '@/lib/connectors'
 import { useT } from '@/lib/i18n'
 
 interface Props {
@@ -192,6 +193,10 @@ function Row({
           {s.pinned && <Pin className="h-3 w-3 shrink-0 fill-primary text-primary" />}
           {s.favorite && <Star className="h-3 w-3 shrink-0 fill-primary text-primary" />}
           {s.isAgent && <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+          {/* Which CLI owns this conversation — the mapping lives in lib/connectors. */}
+          <span className="shrink-0" title={connectorMeta(s.connectorId).label}>
+            <ConnectorIcon id={s.connectorId} className="h-3 w-3 text-muted-foreground/70" />
+          </span>
           <span
             className={cn(
               'truncate font-display text-[13px] font-medium transition-colors',

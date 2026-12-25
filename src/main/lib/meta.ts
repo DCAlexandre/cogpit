@@ -36,6 +36,8 @@ export interface Settings {
   ollamaUrl: string
   /** Default model for new managed conversations (from the endpoint's /api/tags). */
   ollamaModel: string
+  /** Connector ids the user switched off (never all — ipc clamps the patch). */
+  disabledConnectors: string[]
 }
 
 /** A dock terminal persisted across restarts — enough to re-create it. */
@@ -77,7 +79,8 @@ const DEFAULT_SETTINGS: Settings = {
   mobileAccess: false,
   mobilePort: 8790,
   ollamaUrl: 'http://localhost:11434',
-  ollamaModel: ''
+  ollamaModel: '',
+  disabledConnectors: []
 }
 
 const DEFAULT_TERMINALS: TerminalState = { list: [], activeKey: null }

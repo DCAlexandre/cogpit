@@ -59,6 +59,28 @@ test('settings shows every connector with its availability', async () => {
   await expect(page.getByTestId('connector-claude-code')).toBeHidden()
 })
 
+test('disabling a connector hides its sessions; the last one cannot be disabled', async () => {
+  await page.getByTestId('open-settings').click()
+  // Switch gemini off → its session leaves the list after the rescan.
+  await page.getByTestId('connector-toggle-gemini-cli').click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText(GEMINI_TITLE)).toBeHidden()
+  await expect(page.getByText(CLAUDE_TITLE)).toBeVisible()
+
+  // Switch everything else off: the remaining toggle must refuse (disabled).
+  await page.getByTestId('open-settings').click()
+  await page.getByTestId('connector-toggle-codex-cli').click()
+  await page.getByTestId('connector-toggle-ollama').click()
+  await expect(page.getByTestId('connector-toggle-claude-code')).toBeDisabled()
+
+  // Back to all-enabled for the next tests.
+  for (const id of ['gemini-cli', 'codex-cli', 'ollama']) {
+    await page.getByTestId(`connector-toggle-${id}`).click()
+  }
+  await page.keyboard.press('Escape')
+  await expect(page.getByText(GEMINI_TITLE)).toBeVisible()
+})
+
 test('claude preview renders markdown and offers resume', async () => {
   await page.getByText(CLAUDE_TITLE).first().click()
   await expect(page.getByTestId('resume-btn')).toBeVisible()
@@ -98,4 +120,21 @@ test('managed ollama chat streams a reply from the endpoint', async () => {
     return el.scrollHeight - el.scrollTop - el.clientHeight < 80
   })
   expect(atBottom).toBe(true)
+})
+
+// Runs AFTER the streaming test: it opens a second chat tab, so chat-scoped
+// locators from earlier tests would stop being unique.
+test('new conversation asks which connector when several can launch', async () => {
+  // Right-click the project in the sidebar → "New conversation" opens the picker
+  // (claude + gemini + ollama are launchable in this fixture; codex is not).
+  await page.getByRole('button', { name: /fixture-proj/ }).first().click({ button: 'right' })
+  await page.getByText('New conversation').first().click()
+  await expect(page.getByTestId('pick-claude-code')).toBeVisible()
+  await expect(page.getByTestId('pick-gemini-cli')).toBeVisible()
+  await expect(page.getByTestId('pick-ollama')).toBeVisible()
+  await expect(page.getByTestId('pick-codex-cli')).toBeHidden()
+  // Picking Ollama starts a managed chat straight away (no terminal) — a fresh
+  // tab appended after the one the previous test opened, hence .last().
+  await page.getByTestId('pick-ollama').click()
+  await expect(page.getByPlaceholder('Message…').last()).toBeVisible()
 })

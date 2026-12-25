@@ -92,6 +92,9 @@ export interface SessionAdapter {
   /** Whether this connector is usable on this machine right now (CLI installed /
    *  configured). Only available connectors are scanned and offered in the UI. */
   available(): boolean
+  /** Whether a NEW session can be started on this machine (the CLI binary is on
+   *  PATH, or the managed engine is self-contained). Absent → assumed true. */
+  canLaunch?(): boolean
   /** Absolute path to the directory that holds this CLI's session files.
    *  Managed connectors return Cogpit's own per-connector store dir. */
   rootDir(): string

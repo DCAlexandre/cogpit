@@ -15,6 +15,10 @@ export interface ConnectorInfo {
   label: string
   kind: ConnectorKind
   available: boolean
+  /** User toggle (Settings): disabled connectors are neither scanned nor offered. */
+  enabled: boolean
+  /** A NEW session can be started here (CLI on PATH / managed engine ready). */
+  launchable: boolean
 }
 
 /** Aggregated token usage for a session + an estimated list-price cost.
@@ -146,6 +150,9 @@ export interface Settings {
   ollamaUrl: string
   /** Default model for new managed conversations (from the endpoint's /api/tags). */
   ollamaModel: string
+  /** Connector ids the user switched off (never all of them — the UI and the
+   *  main process both keep at least one enabled). */
+  disabledConnectors: string[]
 }
 
 /** Status of the mobile companion bridge, surfaced in Settings. */
