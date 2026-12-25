@@ -234,7 +234,7 @@ export function SettingsModal({
             <span className="hud-label">{t('settings.connectors')}</span>
             <div className="space-y-1">
               {appInfo.connectors.map((c) => (
-                <div key={c.id} className="flex items-center justify-between gap-2">
+                <div key={c.id} data-testid={`connector-${c.id}`} className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5 text-foreground">
                     <span className={cn('led shrink-0', c.available ? 'led-active' : 'led-idle')} />
                     <span className="truncate font-mono">{c.label}</span>

@@ -103,6 +103,7 @@ export function ChatView({ sessionId, filePath, cwd, active = true }: Props): JS
     <div className="flex h-full w-full flex-col bg-background/30">
       <div
         ref={scrollRef}
+        data-testid="chat-scroll"
         onScroll={(e) => {
           const el = e.currentTarget
           atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80

@@ -28,3 +28,30 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Electron needs the usual GUI libs; headless CI runs under xvfb.
+      - name: Install Electron system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libnss3 libgtk-3-0 libgbm1 xvfb
+          sudo apt-get install -y libasound2t64 || sudo apt-get install -y libasound2
+
+      - name: E2E (Playwright on the built app, fixture home)
+        run: xvfb-run --auto-servernum pnpm test:e2e
