@@ -11,6 +11,7 @@
  * it can't load, the bridge serves read-only and the phone hides its input box.
  */
 import { writeFile, mkdir } from 'fs/promises'
+import { existsSync, readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { InteractionEngine, Conn } from './server'
@@ -18,7 +19,29 @@ import type { Attachment, ActivityStep, ChatMode } from '../../shared/mobile/mes
 import { resolveClaude } from './claudeBin'
 import { isDockLive } from './dockState'
 import { controllerConnId, mobileTakeControl, releaseByConn } from './control'
+import { claudeProjectsDir } from '../lib/claudePaths'
 import { logger } from '../lib/logger'
+
+/** Where Claude Code will write a fresh session's jsonl for a given cwd: the
+ *  project dir is the cwd with every non-alphanumeric turned into '-'. The file
+ *  appears shortly after the SDK init — poll briefly, then fall back to scanning
+ *  every project dir for the id (defensive against encoding drift). */
+async function resolveSessionFile(cwd: string, sessionId: string): Promise<string> {
+  const candidate = join(claudeProjectsDir(), cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
+  for (let i = 0; i < 25; i++) {
+    if (existsSync(candidate)) return candidate
+    try {
+      for (const dir of readdirSync(claudeProjectsDir())) {
+        const p = join(claudeProjectsDir(), dir, `${sessionId}.jsonl`)
+        if (existsSync(p)) return p
+      }
+    } catch {
+      /* projects dir missing — keep polling */
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  return candidate
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -148,8 +171,8 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
   async function run(
     conn: Conn,
     args: {
-      file: string
-      sessionId: string
+      file?: string
+      sessionId?: string
       cwd: string | null
       text: string
       attachments?: Attachment[]
@@ -157,30 +180,43 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
       model?: string | null
     }
   ): Promise<void> {
+    // No sessionId = the phone starts a NEW conversation in `cwd`. Its identity
+    // (session id + jsonl path) only exists once the SDK init message lands —
+    // until then there is nothing to take over or lock.
+    const isNew = !args.sessionId
+    let sessionId = args.sessionId ?? ''
+    let file = args.file ?? ''
+    if (isNew && !args.cwd) {
+      conn.send({ t: 'event', event: { kind: 'error', text: 'Dossier de travail requis pour une nouvelle conversation.' } })
+      return
+    }
+
     // A desktop dock tab is open for this session → TAKE IT OVER (pause the PC
     // tab) instead of refusing, unless another phone already controls it. The
     // desktop reloads with `claude --resume` when it reclaims, picking up what we
     // add here. Taking over is idempotent across our own successive messages.
-    if (isDockLive(args.sessionId)) {
-      const owner = controllerConnId(args.sessionId)
+    if (!isNew && isDockLive(sessionId)) {
+      const owner = controllerConnId(sessionId)
       if (owner !== undefined && owner !== conn.id) {
         conn.send({ t: 'event', event: { kind: 'error', text: 'Session déjà pilotée depuis un autre appareil.' } })
         return
       }
       if (owner === undefined) {
-        mobileTakeControl(args.sessionId, {
+        mobileTakeControl(sessionId, {
           connId: conn.id,
           device: conn.label,
           abort: () => stateFor(conn).ac?.abort(),
-          notifyPhone: () => conn.send({ t: 'control', file: args.file, controlledBy: 'desktop' })
+          notifyPhone: () => conn.send({ t: 'control', file, controlledBy: 'desktop' })
         })
-        conn.send({ t: 'control', file: args.file, controlledBy: 'mobile' })
+        conn.send({ t: 'control', file, controlledBy: 'mobile' })
       }
     }
-    const holder = driving.get(args.sessionId)
-    if (holder !== undefined && holder !== conn.id) {
-      conn.send({ t: 'event', event: { kind: 'error', text: 'Session déjà pilotée ailleurs.' } })
-      return
+    if (!isNew) {
+      const holder = driving.get(sessionId)
+      if (holder !== undefined && holder !== conn.id) {
+        conn.send({ t: 'event', event: { kind: 'error', text: 'Session déjà pilotée ailleurs.' } })
+        return
+      }
     }
     const st = stateFor(conn)
     if (st.busy) {
@@ -188,7 +224,7 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
       return
     }
 
-    driving.set(args.sessionId, conn.id)
+    if (!isNew) driving.set(sessionId, conn.id)
     st.busy = true
     conn.send({ t: 'busy', busy: true })
     st.ac = new AbortController()
@@ -217,21 +253,23 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
     const seenTool = new Set<string>()
     let lastKind: ActivityStep['kind'] | null = null
     const emitActivity = (step: Omit<ActivityStep, 'seq'>): void => {
-      conn.send({ t: 'activity', file: args.file, step: { seq: stepSeq++, ...step } })
+      // Before a NEW session's init lands, `file` is still '' — the phone drops
+      // unmatched files, and init always precedes the first tool call anyway.
+      conn.send({ t: 'activity', file, step: { seq: stepSeq++, ...step } })
       lastKind = step.kind
     }
 
     try {
       let prompt = args.text
       if (args.attachments?.length) {
-        const paths = await saveAttachments(args.sessionId, args.attachments)
+        const paths = await saveAttachments(sessionId || 'new', args.attachments)
         logger.info('mobile', 'attachments saved', { count: paths.length })
         prompt = composePrompt(args.text, paths)
       }
       const q = sdk.query({
         prompt,
         options: {
-          resume: args.sessionId,
+          resume: isNew ? undefined : sessionId,
           cwd: args.cwd ?? undefined,
           canUseTool,
           abortController: st.ac,
@@ -248,6 +286,16 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
       for await (const msg of q as AsyncIterable<any>) {
         if (st.ac?.signal.aborted) break
         if (msg?.type === 'result') break
+        // A fresh conversation reveals its identity in the SDK init message —
+        // lock it, locate its jsonl and hand both to the phone so it can bind
+        // its chat view and subscribe to the live tail.
+        if (isNew && !sessionId && msg?.type === 'system' && typeof msg.session_id === 'string' && msg.session_id) {
+          sessionId = msg.session_id
+          driving.set(sessionId, conn.id)
+          file = await resolveSessionFile(args.cwd as string, sessionId)
+          logger.info('mobile', 'new conversation started from phone', { sessionId, cwd: args.cwd })
+          conn.send({ t: 'started', sessionId, file, cwd: args.cwd as string })
+        }
         if (msg?.type === 'assistant') {
           const content = msg.message?.content
           if (Array.isArray(content)) {
@@ -272,7 +320,7 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
       logger.warn('mobile', 'interaction run failed', { err: String(e) })
       conn.send({ t: 'event', event: { kind: 'error', text: String((e as Error)?.message ?? e) } })
     } finally {
-      driving.delete(args.sessionId)
+      if (sessionId) driving.delete(sessionId)
       st.busy = false
       conn.send({ t: 'busy', busy: false })
       st.ac = null

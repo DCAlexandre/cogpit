@@ -33,10 +33,12 @@ export type ClientMsg =
   | { t: 'transcript'; file: string }
   | { t: 'subscribe'; file: string }
   | { t: 'unsubscribe' }
+  // Omit `file`/`sessionId` with a `cwd` to start a NEW conversation there —
+  // the PC answers with 'started' once the fresh session's identity is known.
   | {
       t: 'send'
-      file: string
-      sessionId: string
+      file?: string
+      sessionId?: string
       cwd: string | null
       text: string
       attachments?: Attachment[]
@@ -61,6 +63,7 @@ export type ServerMsg =
   | { t: 'sessions-changed' }
   | { t: 'error'; message: string }
   | { t: 'event'; event: AgentEvent }
+  | { t: 'started'; sessionId: string; file: string; cwd: string }
   | { t: 'activity'; file: string; step: ActivityStep }
   | { t: 'permission'; id: string; tool: string; input: unknown; title?: string; detail?: string }
   | { t: 'busy'; busy: boolean }

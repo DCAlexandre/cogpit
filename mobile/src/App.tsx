@@ -274,6 +274,17 @@ export function App(): JSX.Element {
             })
           }
           break
+        case 'started': {
+          // Our freshly-created conversation got its identity: bind the open
+          // chat to it and follow its live tail from now on.
+          const cur = selectedRef.current
+          if (cur && !cur.id && cur.cwd === msg.cwd) {
+            setSelected({ ...cur, id: msg.sessionId, filePath: msg.file })
+            pendingUserRef.current = [] // the subscribed transcript includes our message
+            connRef.current?.send({ t: 'subscribe', file: msg.file })
+          }
+          break
+        }
         case 'control':
           if (msg.file === selectedRef.current?.filePath) setControl(msg.controlledBy)
           break
@@ -304,6 +315,36 @@ export function App(): JSX.Element {
     pendingUserRef.current = []
     connRef.current?.send({ t: 'subscribe', file: s.filePath })
   }
+  // Open an EMPTY chat bound to a project only: the session is born on the PC
+  // with the first message ('started' then binds id/file and subscribes).
+  const openNewChat = (group: Group): void => {
+    if (!group.path) return
+    setSelected({
+      id: '',
+      filePath: '',
+      projectDir: '',
+      cwd: group.path,
+      projectName: group.name,
+      title: t('new.chatTitle'),
+      titleSource: 'none',
+      gitBranch: null,
+      version: null,
+      messageCount: 0,
+      createdAt: null,
+      updatedAt: null,
+      sizeBytes: 0,
+      isAgent: false,
+      firstPrompt: null,
+      displayTitle: t('new.chatTitle'),
+      projectKey: group.key
+    })
+    setMessages([])
+    setBusy(false)
+    setPerm(null)
+    setControl(null)
+    setActivities([])
+    pendingUserRef.current = []
+  }
   const closeChat = (): void => {
     connRef.current?.send({ t: 'unsubscribe' })
     setSelected(null)
@@ -317,15 +358,18 @@ export function App(): JSX.Element {
     if (!s) return
     const mode = settings.mode
     const model = modelId(settings.model)
+    // A chat without an id is a NEW conversation: no file/sessionId yet — the
+    // PC starts one in `cwd` and answers 'started' with its identity.
+    const ref = s.id ? { file: s.filePath, sessionId: s.id } : {}
     if (attachments && attachments.length > 0) {
       // No optimistic bubble: the composed user turn (caption + file paths) comes
       // back on the live tail.
-      connRef.current?.send({ t: 'send', file: s.filePath, sessionId: s.id, cwd: s.cwd, text, attachments, mode, model })
+      connRef.current?.send({ t: 'send', ...ref, cwd: s.cwd, text, attachments, mode, model })
       return
     }
     pendingUserRef.current.push(text.trim())
     setMessages((m) => [...m, { role: 'user', text, timestamp: null, tools: [] }])
-    connRef.current?.send({ t: 'send', file: s.filePath, sessionId: s.id, cwd: s.cwd, text, mode, model })
+    connRef.current?.send({ t: 'send', ...ref, cwd: s.cwd, text, mode, model })
   }
   const answerPerm = (allow: boolean): void => {
     if (perm) connRef.current?.send({ t: 'permission', id: perm.id, allow })
@@ -475,7 +519,7 @@ export function App(): JSX.Element {
           onPerm={answerPerm}
         />
       ) : group ? (
-        <SessionList group={group} onOpen={openSession} liveIds={liveIds} />
+        <SessionList group={group} onOpen={openSession} onNew={interactive ? openNewChat : undefined} liveIds={liveIds} />
       ) : (
         <Home scan={scan} onOpenSession={openSession} onOpenProject={setSelectedProjectKey} liveIds={liveIds} />
       )}
@@ -855,15 +899,29 @@ function TreeRow({
 function SessionList({
   group,
   onOpen,
+  onNew,
   liveIds
 }: {
   group: Group
   onOpen: (s: SessionSummary) => void
+  /** Start a NEW conversation in this project (absent = interaction off). */
+  onNew?: (group: Group) => void
   liveIds: Set<string>
 }): JSX.Element {
   const n = group.sessions.length
   return (
     <div className="flex-1 overflow-y-auto">
+      {onNew && group.path && (
+        <div className="px-3 pt-3">
+          <button
+            onClick={() => onNew(group)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium active:opacity-70"
+            style={{ borderColor: 'hsl(var(--primary) / 0.5)', color: 'hsl(var(--primary))', background: 'hsl(var(--primary) / 0.08)' }}
+          >
+            <span aria-hidden>＋</span> {t('new.chat')}
+          </button>
+        </div>
+      )}
       <SectionLabel>
         {n} {n === 1 ? t('projects.convo') : t('projects.convos')}
       </SectionLabel>
