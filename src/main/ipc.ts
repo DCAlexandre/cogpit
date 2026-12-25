@@ -4,10 +4,11 @@ import { homedir } from 'os'
 import { isAbsolute, join } from 'path'
 import {
   adapterForPath,
-  availableConnectors,
+  CONNECTORS,
   connectorById,
   connectorInfos,
   defaultConnector,
+  enabledConnectors,
   readTranscriptFor
 } from './adapters'
 import type { ParsedSession, SessionAdapter } from './adapters/types'
@@ -113,21 +114,25 @@ function handle(channel: string, fn: (e: IpcMainInvokeEvent, ...args: any[]) => 
 }
 
 export function registerIpc(): void {
-  handle('app:info', () => {
+  handle('app:info', async () => {
     const def = defaultConnector()
+    const disabled = new Set((await getSettings()).disabledConnectors)
     return {
       platform: process.platform,
       version: app.getVersion(),
       adapter: def.id,
       adapterLabel: def.label,
       claudeRoot: def.rootDir(),
-      connectors: connectorInfos(),
+      connectors: connectorInfos(disabled),
       pty: ptyStatus(),
       ide: detectIde()
     }
   })
 
-  handle('sessions:scan', () => scanAll(availableConnectors()))
+  handle('sessions:scan', async () => {
+    const disabled = new Set((await getSettings()).disabledConnectors)
+    return scanAll(enabledConnectors(disabled))
+  })
   handle('sessions:transcript', (_e, filePath: string) => readTranscriptFor(filePath))
   handle('content:search', (_e, query: string) => contentSearch(query))
 
@@ -148,6 +153,12 @@ export function registerIpc(): void {
   handle('terminals:get', () => getTerminals())
   handle('terminals:save', (_e, state: TerminalState) => setTerminals(state))
   handle('settings:set', async (_e, patch: Partial<Settings>) => {
+    // Disabling EVERY connector would leave nothing to scan or launch — clamp
+    // the patch (the UI prevents it too; this guards direct/stale writes).
+    if (patch.disabledConnectors) {
+      const known = patch.disabledConnectors.filter((id) => CONNECTORS.some((c) => c.id === id))
+      patch = { ...patch, disabledConnectors: known.length >= CONNECTORS.length ? [] : known }
+    }
     const next = await setSettings(patch)
     void refreshTrayMenu() // tray labels follow the language setting
     return next

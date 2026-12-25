@@ -233,20 +233,63 @@ export function SettingsModal({
           <section className="space-y-1.5 rounded-md border bg-background/40 p-3 text-xs text-muted-foreground">
             <span className="hud-label">{t('settings.connectors')}</span>
             <div className="space-y-1">
-              {appInfo.connectors.map((c) => (
-                <div key={c.id} data-testid={`connector-${c.id}`} className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-1.5 text-foreground">
-                    <span className={cn('led shrink-0', c.available ? 'led-active' : 'led-idle')} />
-                    <span className="truncate font-mono">{c.label}</span>
-                    <span className="shrink-0 text-[10px] uppercase tracking-wider text-muted-foreground/60">
-                      {t(c.kind === 'managed' ? 'settings.connectorManaged' : 'settings.connectorScanner')}
+              {appInfo.connectors.map((c) => {
+                const off = settings.disabledConnectors.includes(c.id)
+                const enabledCount = appInfo.connectors.filter(
+                  (x) => !settings.disabledConnectors.includes(x.id)
+                ).length
+                // The last enabled connector can't be switched off (nothing left
+                // to scan or launch) — the main process clamps this too.
+                const lastOne = !off && enabledCount <= 1
+                const toggle = (): void =>
+                  onChange({
+                    disabledConnectors: off
+                      ? settings.disabledConnectors.filter((id) => id !== c.id)
+                      : [...settings.disabledConnectors, c.id]
+                  })
+                return (
+                  <div key={c.id} data-testid={`connector-${c.id}`} className="flex items-center justify-between gap-2">
+                    <span className={cn('flex min-w-0 items-center gap-1.5', off ? 'text-muted-foreground/50' : 'text-foreground')}>
+                      <span className={cn('led shrink-0', c.available && !off ? 'led-active' : 'led-idle')} />
+                      <span className="truncate font-mono">{c.label}</span>
+                      <span className="shrink-0 text-[10px] uppercase tracking-wider text-muted-foreground/60">
+                        {t(c.kind === 'managed' ? 'settings.connectorManaged' : 'settings.connectorScanner')}
+                      </span>
                     </span>
-                  </span>
-                  <span className="shrink-0 font-mono text-[10px]">
-                    {c.available ? t('settings.connectorReady') : t('settings.connectorUnavailable')}
-                  </span>
-                </div>
-              ))}
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono text-[10px]">
+                        {off
+                          ? t('settings.connectorOff')
+                          : c.available
+                            ? t('settings.connectorReady')
+                            : t('settings.connectorUnavailable')}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!off}
+                        aria-label={c.label}
+                        data-testid={`connector-toggle-${c.id}`}
+                        disabled={lastOne}
+                        title={lastOne ? t('settings.connectorLastHint') : undefined}
+                        onClick={toggle}
+                        className={cn(
+                          'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors',
+                          !off ? 'border-primary/60 bg-primary' : 'border-border bg-muted',
+                          lastOne && 'cursor-not-allowed opacity-50'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'inline-block h-2.5 w-2.5 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.55)] transition-transform',
+                            !off ? 'translate-x-3.5' : 'translate-x-0.5'
+                          )}
+                        />
+                      </button>
+                    </span>
+                  </div>
+                )
+              })}
             </div>
             <div className="brass-divider my-1" />
             <div className="flex justify-between gap-2">

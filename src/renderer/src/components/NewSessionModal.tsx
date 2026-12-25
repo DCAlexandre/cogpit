@@ -37,9 +37,7 @@ export function NewSessionModal({ open, onClose, projects, onLaunch }: Props): J
 
   return (
     <Modal open={open} onClose={onClose} title={t('newsession.title')} className="max-w-lg">
-      <p className="mb-3 text-sm text-muted-foreground">
-        {t('newsession.introBefore')} <code className="text-primary">claude</code> {t('newsession.introAfter')}
-      </p>
+      <p className="mb-3 text-sm text-muted-foreground">{t('newsession.intro')}</p>
 
       <Button onClick={browse} className="mb-4 w-full gap-2 uppercase tracking-wider">
         <FolderSearch className="h-4 w-4" /> {t('newsession.browse')}

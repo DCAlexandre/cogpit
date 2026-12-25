@@ -17,9 +17,10 @@
 import { createReadStream, existsSync } from 'fs'
 import { createInterface } from 'readline'
 import { stat } from 'fs/promises'
-import { basename, delimiter, join } from 'path'
+import { basename, join } from 'path'
 import { homedir } from 'os'
 import { emptyBucket, summarizeUsage, type ModelUsageBucket } from '../lib/pricing'
+import { binOnPath } from './bin'
 import type { ParsedResult, ParsedSession, ResumeSpec, SessionAdapter, TranscriptMessage } from './types'
 
 const MAX_PROMPT_LEN = 200
@@ -43,19 +44,9 @@ function num(v: unknown): number {
 const USER_NOISE =
   /^<(environment_context|user_instructions|turn_context|permissions|ide_context|skills_instructions|multi_agent_role|send_user_message_question_reply)\b/
 
-let cliOnPath: boolean | null = null
-/** Is the `codex` executable reachable? (COGPIT_CODEX_CLI=0/1 forces it in tests.) */
+/** Is the `codex` executable reachable? (COGPIT_BIN_CODEX=0|1 forces it in tests.) */
 function hasCodexCli(): boolean {
-  const forced = process.env.COGPIT_CODEX_CLI
-  if (forced === '0') return false
-  if (forced === '1') return true
-  if (cliOnPath !== null) return cliOnPath
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.ps1', ''] : ['']
-  cliOnPath = (process.env.PATH ?? '')
-    .split(delimiter)
-    .filter(Boolean)
-    .some((dir) => exts.some((ext) => existsSync(join(dir, `codex${ext}`))))
-  return cliOnPath
+  return binOnPath('codex')
 }
 
 /** Text of a message payload: joined input_text/output_text blocks. */
@@ -260,6 +251,7 @@ export const codexAdapter: SessionAdapter = {
   kind: 'scanner',
   // Only light up once the CLI has actually written its store.
   available: () => existsSync(codexRoot()),
+  canLaunch: hasCodexCli,
   rootDir: codexRoot,
   isSessionFile: (fileName) => /^rollout-.*\.jsonl$/i.test(fileName),
   parse,

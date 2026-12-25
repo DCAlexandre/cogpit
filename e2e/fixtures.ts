@@ -160,7 +160,8 @@ export function buildFixtureHome(ollamaUrl: string): Fixture {
       mobileAccess: false,
       mobilePort: 8790,
       ollamaUrl,
-      ollamaModel: MOCK_MODEL
+      ollamaModel: MOCK_MODEL,
+      disabledConnectors: []
     },
     terminals: { list: [], activeKey: null }
   })
@@ -178,6 +179,11 @@ export function buildFixtureHome(ollamaUrl: string): Fixture {
   }
 
   const env: Record<string, string> = {
+    // Deterministic launchability whatever the host/CI PATH looks like: the
+    // new-conversation picker must list claude + gemini + ollama, never codex.
+    COGPIT_BIN_CLAUDE: '1',
+    COGPIT_BIN_GEMINI: '1',
+    COGPIT_BIN_CODEX: '0',
     HOME: home,
     USERPROFILE: home,
     APPDATA: join(home, 'AppData', 'Roaming'),

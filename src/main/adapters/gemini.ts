@@ -25,6 +25,7 @@ import { createInterface } from 'readline'
 import { basename, dirname, join } from 'path'
 import { homedir } from 'os'
 import { emptyBucket, summarizeUsage, type ModelUsageBucket } from '../lib/pricing'
+import { binOnPath } from './bin'
 import type { ParsedResult, ParsedSession, ResumeSpec, SessionAdapter, TranscriptMessage } from './types'
 
 const MAX_PROMPT_LEN = 200
@@ -242,6 +243,7 @@ export const geminiAdapter: SessionAdapter = {
   kind: 'scanner',
   // Only light up once the CLI has actually written its store.
   available: () => existsSync(geminiRoot()),
+  canLaunch: () => binOnPath('gemini'),
   rootDir: geminiRoot,
   // One transcript.jsonl per conversation; transcript_full.jsonl (raw request
   // dumps) and everything else in the tree must not match.

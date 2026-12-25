@@ -3,6 +3,7 @@ import { stat } from 'fs/promises'
 import { createInterface } from 'readline'
 import { basename } from 'path'
 import { claudeProjectsDir, projectNameFromCwd } from '../lib/claudePaths'
+import { binOnPath } from './bin'
 import { emptyBucket, summarizeUsage, type ModelUsageBucket } from '../lib/pricing'
 import type {
   ParsedResult,
@@ -280,6 +281,7 @@ export const claudeCodeAdapter: SessionAdapter = {
   kind: 'scanner',
   // The store dir always resolves; a missing ~/.claude just scans as empty.
   available: () => true,
+  canLaunch: () => binOnPath('claude'),
   rootDir: claudeProjectsDir,
   isSessionFile: (fileName) => /\.jsonl$/i.test(fileName),
   parse,

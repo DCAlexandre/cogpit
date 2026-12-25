@@ -167,6 +167,9 @@ export const ollamaAdapter: SessionAdapter = {
   // The store is Cogpit's own — it always "exists"; endpoint reachability is
   // surfaced where it matters (the model list in Settings / chat errors).
   available: () => true,
+  // Managed engine is self-contained — launchable whenever enabled (a missing
+  // model/endpoint is surfaced when the chat actually starts).
+  canLaunch: () => true,
   rootDir: ollamaRoot,
   isSessionFile: (fileName) => /^[0-9a-f]{8}-[0-9a-f-]{27}\.json$/i.test(fileName),
   parse,
