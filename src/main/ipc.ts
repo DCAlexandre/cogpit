@@ -2,7 +2,14 @@ import { ipcMain, shell, app, dialog, clipboard, BrowserWindow, type IpcMainInvo
 import { access } from 'fs/promises'
 import { homedir } from 'os'
 import { isAbsolute, join } from 'path'
-import { availableConnectors, connectorById, connectorInfos, defaultConnector, readTranscriptFor } from './adapters'
+import {
+  adapterForPath,
+  availableConnectors,
+  connectorById,
+  connectorInfos,
+  defaultConnector,
+  readTranscriptFor
+} from './adapters'
 import type { ParsedSession, SessionAdapter } from './adapters/types'
 import { scanAll, contentSearch } from './lib/sessions'
 import {
@@ -19,6 +26,7 @@ import { openExternalTerminal } from './lib/terminal'
 import { createPty, writePty, resizePty, killPty, killAllPty, ptyStatus } from './lib/pty'
 import { sessionStateSettingsPath } from './lib/sessionState'
 import { chatAvailable, chatSend, chatPermission, chatInterrupt } from './chat/desktop'
+import { ollamaModels, ollamaNewChat, ollamaSend, ollamaInterrupt } from './chat/ollama'
 import { detectIde, openInIde } from './lib/ide'
 import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity, generateWireguard, saveWireguardPcConfig } from './mobile'
 import type { WgOptions } from './mobile/wireguard'
@@ -169,14 +177,32 @@ export function registerIpc(): void {
     if (typeof sessionId === 'string') desktopReclaim(sessionId, { notifyPhone: true })
   })
 
-  // Interactive desktop chat (drives a session via the Agent SDK; events stream
-  // back on 'chat:event', message content comes from the transcript tail).
+  // Interactive desktop chat. Routed by the session file's owning connector:
+  // managed Ollama conversations go to the Ollama driver, everything else to the
+  // Claude Agent SDK. Events stream back on 'chat:event' either way, and message
+  // content always comes from the transcript tail.
   handle('chat:available', () => chatAvailable())
-  ipcMain.on('chat:send', (e, args: { sessionId: string; cwd: string | null; text: string }) => {
-    void chatSend(e.sender, args)
+  ipcMain.on('chat:send', (e, args: { sessionId: string; cwd: string | null; text: string; filePath?: string }) => {
+    if (args.filePath && adapterForPath(args.filePath).id === 'ollama') {
+      void ollamaSend(e.sender, { sessionId: args.sessionId, filePath: args.filePath, text: args.text })
+    } else {
+      void chatSend(e.sender, args)
+    }
   })
   ipcMain.on('chat:permission', (_e, id: string, allow: boolean) => chatPermission(id, allow))
-  ipcMain.on('chat:interrupt', (_e, sessionId: string) => chatInterrupt(sessionId))
+  ipcMain.on('chat:interrupt', (_e, sessionId: string) => {
+    chatInterrupt(sessionId)
+    ollamaInterrupt(sessionId)
+  })
+
+  // Managed local-model connector (Ollama).
+  handle('ollama:models', () => ollamaModels())
+  handle('ollama:new', async (e, args: { cwd: string; model: string }) => {
+    const res = await ollamaNewChat(args.cwd, args.model)
+    // The scan has a brand-new file to pick up — refresh the session list.
+    if (!e.sender.isDestroyed()) e.sender.send('sessions:changed')
+    return res
+  })
 
   handle('terminal:spec', (_e, target: TerminalTarget) => specFor(target))
   handle('terminal:external', (_e, target: TerminalTarget) => openExternalTerminal(specFor(target)))

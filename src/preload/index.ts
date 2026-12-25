@@ -74,6 +74,10 @@ const api: CogpitApi = {
     interrupt: (sessionId) => ipcRenderer.send('chat:interrupt', sessionId)
   },
   onChat: (cb) => subscribe('chat:event', cb),
+  ollama: {
+    models: () => ipcRenderer.invoke('ollama:models'),
+    newChat: (cwd: string, model: string) => ipcRenderer.invoke('ollama:new', { cwd, model })
+  },
   mobile: {
     status: () => ipcRenderer.invoke('mobile:status'),
     enable: (port?: number) => ipcRenderer.invoke('mobile:enable', port),

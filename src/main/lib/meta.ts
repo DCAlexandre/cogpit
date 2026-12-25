@@ -32,6 +32,10 @@ export interface Settings {
   chatMode: boolean
   mobileAccess: boolean
   mobilePort: number
+  /** Ollama endpoint for the managed local-model connector. */
+  ollamaUrl: string
+  /** Default model for new managed conversations (from the endpoint's /api/tags). */
+  ollamaModel: string
 }
 
 /** A dock terminal persisted across restarts — enough to re-create it. */
@@ -71,7 +75,9 @@ const DEFAULT_SETTINGS: Settings = {
   confirmPermanentDelete: true,
   chatMode: false,
   mobileAccess: false,
-  mobilePort: 8790
+  mobilePort: 8790,
+  ollamaUrl: 'http://localhost:11434',
+  ollamaModel: ''
 }
 
 const DEFAULT_TERMINALS: TerminalState = { list: [], activeKey: null }

@@ -33,6 +33,14 @@ const settings = {
     'settings.chatMode': 'Mode chat',
     'settings.chatModeHint':
       'Affiche les sessions en cours comme une messagerie (pilotées via l’Agent SDK) au lieu du terminal.',
+    'settings.ollama': 'IA locale (Ollama)',
+    'settings.ollamaHint':
+      'Conversations avec un modèle local servi par Ollama : Cogpit gère lui-même le fil de discussion (clic droit sur un projet → « Nouvelle conversation IA locale »).',
+    'settings.ollamaUrl': 'Endpoint',
+    'settings.ollamaModel': 'Modèle par défaut',
+    'settings.ollamaModelNone': '— choisir un modèle —',
+    'settings.ollamaRefresh': 'Modèles',
+    'settings.ollamaUnreachable': 'Endpoint Ollama injoignable — vérifie l’URL ou que le serveur tourne.',
     'settings.actions': 'Actions',
     'settings.refresh': 'Rafraîchir les sessions',
     'settings.trashBtn': 'Corbeille',
@@ -77,6 +85,14 @@ const settings = {
     'settings.chatMode': 'Chat mode',
     'settings.chatModeHint':
       'Show running sessions as a chat (driven via the Agent SDK) instead of the terminal.',
+    'settings.ollama': 'Local AI (Ollama)',
+    'settings.ollamaHint':
+      'Chat with a local model served by Ollama: Cogpit manages the conversation itself (right-click a project → “New local AI chat”).',
+    'settings.ollamaUrl': 'Endpoint',
+    'settings.ollamaModel': 'Default model',
+    'settings.ollamaModelNone': '— pick a model —',
+    'settings.ollamaRefresh': 'Models',
+    'settings.ollamaUnreachable': 'Ollama endpoint unreachable — check the URL or that the server is running.',
     'settings.actions': 'Actions',
     'settings.refresh': 'Refresh sessions',
     'settings.trashBtn': 'Trash',

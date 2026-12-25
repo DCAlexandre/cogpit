@@ -142,6 +142,10 @@ export interface Settings {
   /** Mobile companion bridge: serve the phone app + encrypted WS on the LAN. */
   mobileAccess: boolean
   mobilePort: number
+  /** Ollama endpoint for the managed local-model connector. */
+  ollamaUrl: string
+  /** Default model for new managed conversations (from the endpoint's /api/tags). */
+  ollamaModel: string
 }
 
 /** Status of the mobile companion bridge, surfaced in Settings. */
@@ -364,11 +368,21 @@ export interface CogpitApi {
    *  Optional — absent on an older preload. */
   chat?: {
     available(): Promise<boolean>
-    send(args: { sessionId: string; cwd: string | null; text: string }): void
+    /** `filePath` routes the message to the owning engine: a managed store path
+     *  goes to the Ollama driver, anything else to the Claude Agent SDK. */
+    send(args: { sessionId: string; cwd: string | null; text: string; filePath?: string }): void
     permission(id: string, allow: boolean): void
     interrupt(sessionId: string): void
   }
   onChat?(cb: (e: ChatEvent) => void): () => void
+  /** Managed local-model connector (Ollama): Cogpit owns these conversations.
+   *  Optional — absent on an older preload. */
+  ollama?: {
+    /** Model names served by the configured endpoint (throws when unreachable). */
+    models(): Promise<string[]>
+    /** Create an empty managed conversation in the given folder. */
+    newChat(cwd: string, model: string): Promise<{ sessionId: string; filePath: string }>
+  }
   /** Mobile companion bridge control (LAN-only, E2E encrypted). */
   mobile: {
     status(): Promise<MobileStatus>

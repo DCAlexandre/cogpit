@@ -148,16 +148,21 @@ export function TerminalDock({
           {terminals.map((term) => {
             const device = term.sessionId ? mobileControlled.get(term.sessionId) : undefined
             const warm = warmKeys.has(term.key)
-            const chatInfo = chatMode ? chatInfoFor?.(term) ?? null : null
+            // Managed sessions (Ollama) have no CLI to pty — they are ALWAYS a
+            // chat view, whatever the global chat-mode setting says.
+            const managed = term.target.kind === 'resume' && term.target.session?.connectorId === 'ollama'
+            const asChat = chatMode || managed
+            const chatInfo = asChat ? chatInfoFor?.(term) ?? null : null
             return (
               <div key={term.key} className={cn('absolute inset-0', term.key !== activeKey && 'hidden')}>
                 {device ? (
                   // Paused: the TerminalView is unmounted (its pty killed) while a
                   // phone drives. Clearing control remounts it → `claude --resume`.
                   <PausedTab device={device} onReclaim={() => onReclaim(term.sessionId as string)} />
-                ) : chatMode ? (
-                  // Chat mode: drive the session via the Agent SDK. No TerminalView
-                  // is mounted, so no pty runs → a single writer, no transcript clash.
+                ) : asChat ? (
+                  // Chat mode: drive the session via its chat engine (Agent SDK for
+                  // Claude, the managed Ollama driver otherwise). No TerminalView is
+                  // mounted, so no pty runs → a single writer, no transcript clash.
                   <ChatView
                     sessionId={chatInfo?.sessionId}
                     filePath={chatInfo?.filePath}

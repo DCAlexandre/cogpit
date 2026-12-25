@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff, PanelRight } from 'lucide-react'
+import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Cpu, Eye, EyeOff, PanelRight } from 'lucide-react'
 import type { AppInfo, ProjectSummary, ScanResult, Settings, SessionState, SessionSummary, TerminalTarget } from '@shared/types'
 import { applyTheme, applyAppearance } from './lib/theme'
 import { LocaleContext, resolveLocale, deviceLocale, translate, type TFunc } from './lib/i18n'
@@ -179,7 +179,12 @@ export default function App(): JSX.Element {
         // Warm the selected tab now and queue the rest to load one-by-one. Restoring
         // every pty at once made the app hang ("not responding") on wake/start.
         setWarmKeys(new Set([activeKey]))
-        warmQueueRef.current = rebuilt.map((t) => t.key).filter((k) => k !== activeKey)
+        // Managed chat tabs never spawn a pty — no point queuing them for warm-up
+        // (they'd stall the queue waiting for an onReady that never comes).
+        warmQueueRef.current = rebuilt
+          .filter((t) => !(t.target.kind === 'resume' && t.target.session?.connectorId === 'ollama'))
+          .map((t) => t.key)
+          .filter((k) => k !== activeKey)
         warmTimerRef.current = setTimeout(warmNext, 6000) // safety net if the first tab never signals ready
       }
       hydratedRef.current = true
@@ -227,8 +232,10 @@ export default function App(): JSX.Element {
 
     const owned = new Set(cur.map((term) => term.sessionId).filter(Boolean) as string[])
     // Conversations no tab owns yet, newest first (so the newest gets first pick).
+    // Blank "new" tabs run the Claude CLI — only Claude conversations may adopt
+    // them (a managed Ollama chat born in the same folder must never steal one).
     const fresh = scan.sessions
-      .filter((s) => !!s.cwd && !owned.has(s.id))
+      .filter((s) => s.connectorId === 'claude-code' && !!s.cwd && !owned.has(s.id))
       .map((s) => ({ s, born: s.createdAt ? Date.parse(s.createdAt) : NaN }))
       .filter(({ born }) => Number.isFinite(born))
       .sort((a, b) => b.born - a.born)
@@ -403,7 +410,9 @@ export default function App(): JSX.Element {
   const resume = useCallback(
     async (s: SessionSummary) => {
       window.api.log('info', 'resume', s.id, { integrated: effectiveIntegrated, project: s.projectName })
-      if (effectiveIntegrated) {
+      // Managed conversations (Ollama) have no CLI: "resuming" one is always the
+      // in-dock chat view, never a terminal (integrated or external).
+      if (s.connectorId === 'ollama' || effectiveIntegrated) {
         openTerminal({ kind: 'resume', session: s }, s.displayTitle, s.id)
         return
       }
@@ -423,6 +432,61 @@ export default function App(): JSX.Element {
       else void window.api.openExternal({ kind: 'new', cwd })
     },
     [effectiveIntegrated, openTerminal]
+  )
+
+  // New managed conversation with the configured local model: the main process
+  // creates the store file, then the dock opens its chat tab right away (the
+  // target carries a synthetic session so chat doesn't wait for the next scan).
+  const launchOllama = useCallback(
+    async (cwd: string) => {
+      const model = settings?.ollamaModel.trim()
+      if (!model) {
+        alert(t('app.ollamaNoModel'))
+        return
+      }
+      try {
+        const res = await window.api.ollama?.newChat(cwd, model)
+        if (!res) return
+        window.api.log('info', 'new-ollama-chat', cwd, { model, sessionId: res.sessionId })
+        const now = new Date().toISOString()
+        const s: SessionSummary = {
+          id: res.sessionId,
+          filePath: res.filePath,
+          projectDir: 'sessions',
+          cwd,
+          projectName: basename(cwd),
+          title: model,
+          titleSource: 'none',
+          gitBranch: null,
+          version: model,
+          messageCount: 0,
+          createdAt: now,
+          updatedAt: now,
+          sizeBytes: 0,
+          isAgent: false,
+          resumable: true,
+          firstPrompt: null,
+          usage: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            totalTokens: 0,
+            costUsd: null,
+            models: [model]
+          },
+          displayTitle: model,
+          projectKey: cwd,
+          connectorId: 'ollama'
+        }
+        openTerminal({ kind: 'resume', session: s }, s.displayTitle, s.id)
+        void rescan()
+      } catch (e) {
+        window.api.log('error', 'new-ollama-chat', 'failed', { err: String(e) })
+        alert(t('app.ollamaCreateFailed'))
+      }
+    },
+    [settings, openTerminal, rescan, t]
   )
 
   const liveIds = useMemo(
@@ -654,6 +718,10 @@ export default function App(): JSX.Element {
     if (term.sessionId) {
       const s = scan?.sessions.find((x) => x.id === term.sessionId)
       if (s) return { sessionId: s.id, filePath: s.filePath, cwd: s.cwd }
+      // Not scanned yet (e.g. a just-created managed chat): the resume target
+      // already carries the session — don't make the chat wait for a rescan.
+      const ts = term.target.kind === 'resume' ? term.target.session : undefined
+      if (ts) return { sessionId: ts.id, filePath: ts.filePath, cwd: ts.cwd }
     }
     return { cwd: term.target.cwd ?? null }
   }
@@ -698,6 +766,8 @@ export default function App(): JSX.Element {
     const p = menu.project
     return [
       { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => p.cwd && launchNew(p.cwd), disabled: !p.cwd },
+      // Managed local-model chat (Ollama) — Cogpit runs the conversation itself.
+      { label: t('menu.newLocalChat'), icon: <Cpu className="h-3.5 w-3.5" />, onClick: () => p.cwd && void launchOllama(p.cwd), disabled: !p.cwd },
       { separator: true },
       { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openPath(p.cwd), disabled: !p.cwd },
       ...(ideName ? [{ label: t('menu.openInIde'), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openInIde(p.cwd as string), disabled: !p.cwd }] : []),

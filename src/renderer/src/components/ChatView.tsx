@@ -90,7 +90,8 @@ export function ChatView({ sessionId, filePath, cwd, active = true }: Props): JS
     atBottomRef.current = true
     setPending((p) => [...p, text])
     setDraft('')
-    window.api.chat?.send({ sessionId, cwd, text })
+    // filePath lets the main process route to the owning engine (Ollama vs Claude).
+    window.api.chat?.send({ sessionId, cwd, text, filePath })
   }
   const answer = (allow: boolean): void => {
     if (!perm) return
