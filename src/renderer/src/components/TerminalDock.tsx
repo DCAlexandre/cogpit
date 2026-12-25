@@ -158,7 +158,12 @@ export function TerminalDock({
                 ) : chatMode ? (
                   // Chat mode: drive the session via the Agent SDK. No TerminalView
                   // is mounted, so no pty runs → a single writer, no transcript clash.
-                  <ChatView sessionId={chatInfo?.sessionId} filePath={chatInfo?.filePath} cwd={chatInfo?.cwd ?? null} />
+                  <ChatView
+                    sessionId={chatInfo?.sessionId}
+                    filePath={chatInfo?.filePath}
+                    cwd={chatInfo?.cwd ?? null}
+                    active={!collapsed && term.key === activeKey}
+                  />
                 ) : warm ? (
                   <TerminalView
                     target={term.target}

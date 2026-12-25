@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Loader2, Terminal as TerminalIcon, User, Wrench } from 'lucide-react'
 import type { TranscriptMessage } from '@shared/types'
 import { Badge } from './ui/badge'
+import { Markdown } from './Markdown'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
@@ -55,7 +56,7 @@ export function TranscriptView({ filePath }: { filePath: string }): JSX.Element 
               {m.role === 'user' ? t('transcript.roleUser') : t('transcript.roleAssistant')}
             </span>
           </div>
-          {m.text && <div className="whitespace-pre-wrap break-words leading-relaxed">{m.text}</div>}
+          {m.text && <Markdown text={m.text} />}
           {m.tools.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {m.tools.map((tool, j) => (

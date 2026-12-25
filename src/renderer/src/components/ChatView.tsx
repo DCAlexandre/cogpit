@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Send, Loader2, ShieldQuestion, Square } from 'lucide-react'
 import type { TranscriptMessage, ChatPermissionRequest } from '@shared/types'
 import { Button } from './ui/button'
+import { Markdown } from './Markdown'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
@@ -9,6 +10,9 @@ interface Props {
   sessionId?: string
   filePath?: string
   cwd: string | null
+  /** Is this view the visible dock tab? Hidden tabs are display:none, which
+   *  resets their scroll — re-activation must land back on the last message. */
+  active?: boolean
 }
 
 /**
@@ -18,7 +22,7 @@ interface Props {
  * process. A session shown here has no terminal pty mounted, so there's a single
  * writer and no transcript corruption.
  */
-export function ChatView({ sessionId, filePath, cwd }: Props): JSX.Element {
+export function ChatView({ sessionId, filePath, cwd, active = true }: Props): JSX.Element {
   const t = useT()
   const [messages, setMessages] = useState<TranscriptMessage[]>([])
   const [pending, setPending] = useState<string[]>([]) // optimistic user echoes
@@ -26,9 +30,14 @@ export function ChatView({ sessionId, filePath, cwd }: Props): JSX.Element {
   const [perm, setPerm] = useState<ChatPermissionRequest | null>(null)
   const [draft, setDraft] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
+  // Follow the bottom only while the reader is already there — never yank the
+  // view down under someone who scrolled up to read (same rule as mobile).
+  const atBottomRef = useRef(true)
 
   const reload = useCallback(() => {
     if (!filePath) return
+    // A (re)loaded conversation opens on its latest message.
+    atBottomRef.current = true
     void window.api.transcript(filePath).then((m) => {
       setMessages(m)
       setPending([])
@@ -52,8 +61,19 @@ export function ChatView({ sessionId, filePath, cwd }: Props): JSX.Element {
 
   useEffect(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
   }, [messages, pending, busy, perm])
+
+  // Hidden dock tabs are display:none and lose their scroll position — when the
+  // tab comes back, show the end of the conversation, not the top.
+  useEffect(() => {
+    if (!active) return
+    atBottomRef.current = true
+    requestAnimationFrame(() => {
+      const el = scrollRef.current
+      if (el) el.scrollTop = el.scrollHeight
+    })
+  }, [active])
 
   if (!sessionId || !filePath) {
     return (
@@ -66,6 +86,8 @@ export function ChatView({ sessionId, filePath, cwd }: Props): JSX.Element {
   const send = (): void => {
     const text = draft.trim()
     if (!text || busy) return
+    // Sending re-engages follow mode: the user expects to see their message land.
+    atBottomRef.current = true
     setPending((p) => [...p, text])
     setDraft('')
     window.api.chat?.send({ sessionId, cwd, text })
@@ -78,7 +100,14 @@ export function ChatView({ sessionId, filePath, cwd }: Props): JSX.Element {
 
   return (
     <div className="flex h-full w-full flex-col bg-background/30">
-      <div ref={scrollRef} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+        className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3"
+      >
         {messages.length === 0 && pending.length === 0 && (
           <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t('chat.empty')}</div>
         )}
@@ -182,7 +211,7 @@ function Bubble({
           pending && 'opacity-60'
         )}
       >
-        <MessageText text={text} />
+        {text && <Markdown text={text} />}
         {tools.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1">
             {tools.map((tool, i) => (
@@ -198,33 +227,4 @@ function Bubble({
       </div>
     </div>
   )
-}
-
-// Minimal, dependency-free, XSS-safe renderer: ``` fenced blocks become monospace
-// blocks, everything else is plain text with preserved whitespace. No HTML string
-// is ever injected, so no sanitisation is needed.
-function MessageText({ text }: { text: string }): JSX.Element {
-  const parts = text.split('```')
-  return (
-    <div className="space-y-1.5 whitespace-pre-wrap break-words font-mono leading-relaxed">
-      {parts.map((part, i) =>
-        i % 2 === 1 ? (
-          <pre key={i} className="overflow-x-auto rounded bg-background/70 p-2 text-[12px] text-primary">
-            {stripLang(part)}
-          </pre>
-        ) : (
-          <span key={i}>{part}</span>
-        )
-      )}
-    </div>
-  )
-}
-
-// Drop an optional leading ```lang line from a fenced block.
-function stripLang(block: string): string {
-  const nl = block.indexOf('\n')
-  if (nl > -1 && block.slice(0, nl).trim().length > 0 && !/\s/.test(block.slice(0, nl).trim())) {
-    return block.slice(nl + 1)
-  }
-  return block
 }
