@@ -57,10 +57,12 @@ export type ClientMsg =
   // folder on the PC and their paths handed to Claude (which reads images/files).
   // `mode` picks the permission behaviour (defaults to 'auto'); `model` overrides
   // the model for this turn (null/undefined = the session's default model).
+  // NEW CONVERSATION: omit `file`/`sessionId` and set `cwd` — the PC starts a
+  // fresh session there and answers with 'started' once its id/file are known.
   | {
       t: 'send'
-      file: string
-      sessionId: string
+      file?: string
+      sessionId?: string
       cwd: string | null
       text: string
       attachments?: Attachment[]
@@ -88,6 +90,9 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   // interaction
   | { t: 'event'; event: AgentEvent }
+  // a phone-initiated NEW conversation got its identity (SDK init): the phone
+  // binds its chat to the session and subscribes to `file`.
+  | { t: 'started'; sessionId: string; file: string; cwd: string }
   // a live-activity step for the turn in flight on `file` (tool call / thinking)
   | { t: 'activity'; file: string; step: ActivityStep }
   // `title`/`detail` are human-readable prompt text from the SDK when available

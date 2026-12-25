@@ -21,10 +21,12 @@ import { liveDockSessions } from './dockState'
 import { logger } from '../lib/logger'
 
 export interface InteractionEngine {
+  /** `file`/`sessionId` absent = start a NEW conversation in `cwd` (the engine
+   *  answers with a 'started' message once the fresh session's identity is known). */
   send(args: {
     conn: Conn
-    file: string
-    sessionId: string
+    file?: string
+    sessionId?: string
     cwd: string | null
     text: string
     attachments?: Attachment[]
