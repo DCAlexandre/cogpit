@@ -4,7 +4,14 @@ import { createInterface } from 'readline'
 import { basename } from 'path'
 import { claudeProjectsDir, projectNameFromCwd } from '../lib/claudePaths'
 import { emptyBucket, summarizeUsage, type ModelUsageBucket } from '../lib/pricing'
-import type { ParsedResult, ParsedSession, ResumeSpec, SessionAdapter, TitleSource } from './types'
+import type {
+  ParsedResult,
+  ParsedSession,
+  ResumeSpec,
+  SessionAdapter,
+  TitleSource,
+  TranscriptMessage
+} from './types'
 
 const MAX_PROMPT_LEN = 200
 /** Upper bound on the per-session search blob (chars). Keeps the index small. */
@@ -177,10 +184,67 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
     updatedAt: updatedAt ?? new Date(st.mtimeMs).toISOString(),
     sizeBytes: st.size,
     isAgent,
+    // Sub-agent transcripts can't be reopened (no `claude --resume agent-*`).
+    resumable: !isAgent,
     firstPrompt,
     usage: summarizeUsage(usageByModel)
   }
   return { session, searchText: searchParts.join(' ').toLowerCase() }
+}
+
+/**
+ * Read a session into a lightweight, display-ready transcript: user/assistant
+ * turns with their text and the names of any tools the assistant invoked.
+ * Capped so an enormous session can't freeze the UI.
+ */
+async function readTranscript(filePath: string, maxMessages = 2000): Promise<TranscriptMessage[]> {
+  const messages: TranscriptMessage[] = []
+  const rl = createInterface({
+    input: createReadStream(filePath, { encoding: 'utf8' }),
+    crlfDelay: Infinity
+  })
+  try {
+    for await (const line of rl) {
+      if (!line || messages.length >= maxMessages) continue
+      let d: Record<string, unknown>
+      try {
+        d = JSON.parse(line)
+      } catch {
+        continue
+      }
+      const type = d.type as string | undefined
+      if (type !== 'user' && type !== 'assistant') continue
+      const msg = d.message as Record<string, unknown> | undefined
+      if (!msg) continue
+
+      const texts: string[] = []
+      const tools: string[] = []
+      const content = msg.content
+      if (typeof content === 'string') {
+        texts.push(content)
+      } else if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || typeof block !== 'object') continue
+          const b = block as Record<string, unknown>
+          if (b.type === 'text' && typeof b.text === 'string') texts.push(b.text)
+          else if (b.type === 'tool_use' && typeof b.name === 'string') tools.push(b.name)
+          // tool_result blocks are noise in a chat view — skip them (a turn that is
+          // only a tool result then has no text/tools and is dropped below).
+        }
+      }
+      const text = texts.join('\n').trim()
+      if (!text && tools.length === 0) continue
+      messages.push({
+        role: type,
+        text,
+        timestamp: typeof d.timestamp === 'string' ? d.timestamp : null,
+        tools
+      })
+    }
+  } finally {
+    rl.close()
+  }
+  return messages
 }
 
 function resumeSpec(session: ParsedSession): ResumeSpec {
@@ -219,6 +283,7 @@ export const claudeCodeAdapter: SessionAdapter = {
   rootDir: claudeProjectsDir,
   isSessionFile: (fileName) => /\.jsonl$/i.test(fileName),
   parse,
+  readTranscript,
   resumeSpec,
   newSessionSpec,
   withHookSettings

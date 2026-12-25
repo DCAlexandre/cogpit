@@ -2,9 +2,9 @@ import { ipcMain, shell, app, dialog, clipboard, BrowserWindow, type IpcMainInvo
 import { access } from 'fs/promises'
 import { homedir } from 'os'
 import { isAbsolute, join } from 'path'
-import { availableConnectors, connectorById, connectorInfos, defaultConnector } from './adapters'
+import { availableConnectors, connectorById, connectorInfos, defaultConnector, readTranscriptFor } from './adapters'
 import type { ParsedSession, SessionAdapter } from './adapters/types'
-import { scanAll, readTranscript, contentSearch } from './lib/sessions'
+import { scanAll, contentSearch } from './lib/sessions'
 import {
   trashSession,
   deleteSessionPermanently,
@@ -120,7 +120,7 @@ export function registerIpc(): void {
   })
 
   handle('sessions:scan', () => scanAll(availableConnectors()))
-  handle('sessions:transcript', (_e, filePath: string) => readTranscript(filePath))
+  handle('sessions:transcript', (_e, filePath: string) => readTranscriptFor(filePath))
   handle('content:search', (_e, query: string) => contentSearch(query))
 
   handle('session:trash', (_e, p: TrashPayload) =>

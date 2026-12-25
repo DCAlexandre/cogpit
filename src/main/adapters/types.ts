@@ -23,6 +23,15 @@ export interface TokenUsage {
   models: string[]
 }
 
+/** One display-ready transcript turn (chat & preview). Mirror of the renderer
+ *  shape in `src/shared/types.ts` (kept in sync by hand). */
+export interface TranscriptMessage {
+  role: 'user' | 'assistant' | 'system'
+  text: string
+  timestamp: string | null
+  tools: string[]
+}
+
 /** Raw session metadata as parsed from disk (no user customisations merged in). */
 export interface ParsedSession {
   id: string
@@ -39,6 +48,9 @@ export interface ParsedSession {
   updatedAt: string | null
   sizeBytes: number
   isAgent: boolean
+  /** False when this CLI has no way to reopen the conversation (sub-agent
+   *  transcripts, Antigravity conversations…) — the UI then offers no Resume. */
+  resumable: boolean
   firstPrompt: string | null
   /** Token usage + estimated cost, aggregated from the session's assistant turns. */
   usage: TokenUsage
@@ -87,6 +99,9 @@ export interface SessionAdapter {
   isSessionFile(fileName: string): boolean
   /** Parse one session file into metadata + a search blob. */
   parse(filePath: string, projectDir: string): Promise<ParsedResult>
+  /** Read a session file into display-ready chat turns (preview + chat views).
+   *  Each CLI has its own on-disk format, so the reader lives with its adapter. */
+  readTranscript(filePath: string, maxMessages?: number): Promise<TranscriptMessage[]>
   /** How to resume an existing session in a terminal. */
   resumeSpec(session: ParsedSession): ResumeSpec
   /** How to start a brand new session for a project directory. */

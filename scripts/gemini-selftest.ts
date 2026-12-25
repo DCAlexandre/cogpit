@@ -1,9 +1,10 @@
 /**
- * Self-test for the Gemini CLI adapter (src/main/adapters/gemini.ts).
+ * Self-test for the Gemini / Antigravity adapter (src/main/adapters/gemini.ts).
  *
  * Run: `node scripts/gemini-selftest.ts`  (Node 23+ strips the TS types).
- * Builds a fixture `~/.gemini/tmp`-shaped tree in the OS temp dir and points the
- * adapter at it via COGPIT_GEMINI_ROOT — no Electron/runtime deps.
+ * Builds a fixture `~/.gemini/antigravity-cli`-shaped tree in the OS temp dir
+ * and points the adapter at it via COGPIT_GEMINI_ROOT — no Electron deps.
+ * Fixture lines mirror a real 0.74.1 store (anonymised).
  *
  * The adapter has runtime imports (`../lib/pricing`) written extensionless, as
  * everywhere in src/ — Node's type stripping can't resolve those, so the script
@@ -40,77 +41,100 @@ function ok(cond: boolean, msg: string): void {
   }
 }
 
-// ---- fixture tree: <root>/<hash>/chats/session-*.json + non-session noise ----
-const root = mkdtempSync(join(tmpdir(), 'cogpit-gemini-'))
-process.env.COGPIT_GEMINI_ROOT = root
-const hash = 'ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12'
-const chats = join(root, hash, 'chats')
-mkdirSync(chats, { recursive: true })
+// ---- fixture tree: <cliDir>/brain/<convId>/.system_generated/logs/transcript.jsonl
+const cliDir = mkdtempSync(join(tmpdir(), 'cogpit-antigravity-'))
+const brain = join(cliDir, 'brain')
+process.env.COGPIT_GEMINI_ROOT = brain
+const CONV = '1e4a9cb3-8248-4d2b-a9ad-8d8aea3afe89'
+const logs = join(brain, CONV, '.system_generated', 'logs')
+mkdirSync(logs, { recursive: true })
 
-const SESSION_ID = '7f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f'
-const sessionFile = join(chats, 'session-2026-12-20T10-30-00-000Z-7f1c2d3e.json')
+const userContent =
+  '<USER_REQUEST>\nAjoute le serveur MCP comete au config\n</USER_REQUEST>\n' +
+  '<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-24T15:09:32+01:00.\n</ADDITIONAL_METADATA>'
+
+const lines = [
+  { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-24T14:09:32Z', content: userContent },
+  {
+    step_index: 1,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-12-24T14:09:35Z',
+    model: 'gemini-helium-high',
+    input_tokens: 11520,
+    cache_read_tokens: 2000,
+    output_tokens: 339,
+    tool_calls: [{ name: 'read_file', args: { Path: 'x' } }, { name: 'run_command', args: { CommandLine: 'y' } }]
+  },
+  { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: '2026-12-24T14:09:40Z', content: 'tool output dump — must not appear in chat' },
+  { step_index: 3, source: 'SYSTEM', type: 'ERROR_MESSAGE', status: 'DONE', created_at: '2026-12-24T14:09:51Z', error: 'API error (attempt 1): HTTP 503', error_code: 503 },
+  {
+    step_index: 4,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-12-24T14:27:08Z',
+    model: 'gemini-helium-high',
+    input_tokens: 2437,
+    cache_read_tokens: 15959,
+    output_tokens: 333,
+    content: 'Added the `comete` stdio MCP server to **mcp_config.json**.'
+  }
+]
+const transcriptFile = join(logs, 'transcript.jsonl')
+writeFileSync(transcriptFile, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+// Noise that must NOT be scanned as a session.
+writeFileSync(join(logs, 'transcript_full.jsonl'), '{}\n')
+// conversationId → workspace (how the adapter recovers the real cwd).
 writeFileSync(
-  sessionFile,
-  JSON.stringify({
-    sessionId: SESSION_ID,
-    projectHash: hash,
-    startTime: '2026-12-20T10:30:00.000Z',
-    lastUpdated: '2026-12-20T11:00:00.000Z',
-    messages: [
-      { id: 'm1', type: 'user', content: 'Fix the login bug in auth.ts', timestamp: '2026-12-20T10:30:00.000Z' },
-      {
-        id: 'm2',
-        type: 'gemini',
-        content: 'Done — the token refresh was racing the logout handler.',
-        model: 'gemini-2.5-pro',
-        tokens: { input: 1200, output: 300, cached: 800, thoughts: 50, tool: 0, total: 2350 },
-        timestamp: '2026-12-20T10:31:00.000Z'
-      },
-      { id: 'm3', type: 'info', content: 'model switched' }
-    ]
-  })
+  join(cliDir, 'history.jsonl'),
+  JSON.stringify({ display: 'Ajoute le serveur…', timestamp: 1798121372364, workspace: 'A:\\_tmp', conversationId: CONV }) + '\n'
 )
-// Noise that must NOT be picked up as sessions.
-writeFileSync(join(root, hash, 'logs.json'), '[]')
-writeFileSync(join(root, hash, 'checkpoint-mytag.json'), '[]')
 
 async function main(): Promise<void> {
   console.log('isSessionFile — name filter')
-  ok(geminiAdapter.isSessionFile('session-2026-12-20T10-30-00-000Z-7f1c2d3e.json'), 'session-*.json accepted')
+  ok(geminiAdapter.isSessionFile('transcript.jsonl'), 'transcript.jsonl accepted')
+  ok(!geminiAdapter.isSessionFile('transcript_full.jsonl'), 'transcript_full.jsonl rejected')
   ok(!geminiAdapter.isSessionFile('logs.json'), 'logs.json rejected')
-  ok(!geminiAdapter.isSessionFile('checkpoint-mytag.json'), 'checkpoint-*.json rejected')
-  ok(!geminiAdapter.isSessionFile('shell_history'), 'shell_history rejected')
 
   console.log('availability & root')
-  ok(geminiAdapter.available(), 'available() true when the store dir exists')
-  ok(geminiAdapter.rootDir() === root, 'rootDir() honours COGPIT_GEMINI_ROOT')
+  ok(geminiAdapter.available(), 'available() true when brain/ exists')
+  ok(geminiAdapter.rootDir() === brain, 'rootDir() honours COGPIT_GEMINI_ROOT')
 
-  console.log('parse — session file → ParsedSession')
-  const { session, searchText } = await geminiAdapter.parse(sessionFile, hash)
-  ok(session.id === SESSION_ID, 'id = sessionId from the file')
-  ok(session.messageCount === 2, 'messageCount counts user+model, skips info')
-  ok(session.firstPrompt === 'Fix the login bug in auth.ts', 'firstPrompt = first user message')
-  ok(session.title === 'Fix the login bug in auth.ts' && session.titleSource === 'firstMessage', 'title from first message')
-  ok(session.cwd === null, 'cwd unknown (hash not reversible) → null')
-  ok(session.projectName === `Gemini · ${hash.slice(0, 8)}`, 'project labelled by short hash')
-  ok(session.createdAt === '2026-12-20T10:30:00.000Z', 'createdAt = startTime')
-  ok(session.updatedAt === '2026-12-20T11:00:00.000Z', 'updatedAt = lastUpdated')
-  ok(session.isAgent === false, 'not an agent transcript')
-  ok(searchText.includes('login bug') && searchText.includes('token refresh'), 'search blob covers both roles')
+  console.log('parse — transcript → ParsedSession')
+  const { session, searchText } = await geminiAdapter.parse(transcriptFile, CONV)
+  ok(session.id === CONV, 'id = conversation dir name')
+  ok(session.cwd === 'A:\\_tmp', 'cwd recovered from history.jsonl')
+  ok(session.projectName === '_tmp', 'project named from the recovered cwd')
+  ok(session.firstPrompt === 'Ajoute le serveur MCP comete au config', 'firstPrompt unwrapped from <USER_REQUEST>')
+  ok(session.titleSource === 'firstMessage', 'title from first message')
+  ok(session.messageCount === 3, 'messageCount = 1 user + 2 planner (GENERIC/errors skipped)')
+  ok(session.createdAt === '2026-12-24T14:09:32Z', 'createdAt = first step')
+  ok(session.updatedAt === '2026-12-24T14:27:08Z', 'updatedAt = last step')
+  ok(session.resumable === false, 'Antigravity conversations are not resumable')
+  ok(searchText.includes('mcp comete') && searchText.includes('stdio mcp server'), 'search covers prompt + prose')
 
-  console.log('usage — tokens tallied, cost unpriced')
-  ok(session.usage.inputTokens === 1200, 'input tokens')
-  ok(session.usage.outputTokens === 350, 'output tokens include thoughts')
-  ok(session.usage.cacheReadTokens === 800, 'cached tokens = cache reads')
-  ok(session.usage.totalTokens === 2350, 'total tokens')
+  console.log('usage — planner token counters, cost unpriced')
+  ok(session.usage.inputTokens === 13957, 'input tokens summed')
+  ok(session.usage.outputTokens === 672, 'output tokens summed')
+  ok(session.usage.cacheReadTokens === 17959, 'cache reads summed')
   ok(session.usage.costUsd === null, 'gemini models unpriced → null cost (UI shows —)')
-  ok(session.usage.models.includes('gemini-2.5-pro'), 'model id retained')
+  ok(session.usage.models.includes('gemini-helium-high'), 'model id retained')
 
-  console.log('resume / new session specs')
+  console.log('readTranscript — display-ready turns')
+  const msgs = await geminiAdapter.readTranscript(transcriptFile)
+  ok(msgs.length === 4, 'user + 2 assistant + 1 system error (GENERIC dropped)')
+  ok(msgs[0].role === 'user' && msgs[0].text === 'Ajoute le serveur MCP comete au config', 'user turn unwrapped')
+  ok(msgs[1].role === 'assistant' && msgs[1].tools.join(',') === 'read_file,run_command', 'tool calls → chips')
+  ok(msgs[2].role === 'system' && msgs[2].text.includes('503'), 'transport error surfaces as system turn')
+  ok(msgs[3].role === 'assistant' && msgs[3].text.includes('mcp_config.json'), 'final prose kept (markdown intact)')
+
+  console.log('specs')
   const r = geminiAdapter.resumeSpec(session)
-  ok(r.command === 'gemini' && r.args.join(' ') === `--resume ${SESSION_ID}`, 'resume via gemini --resume <id>')
+  ok(r.command === 'gemini' && r.cwd === 'A:\\_tmp', 'resumeSpec = fresh gemini in the workspace (UI never offers it)')
   const n = geminiAdapter.newSessionSpec('C:/work/proj')
-  ok(n.command === 'gemini' && n.args.length === 0 && n.cwd === 'C:/work/proj', 'new session = bare gemini in cwd')
+  ok(n.command === 'gemini' && n.cwd === 'C:/work/proj', 'new session = bare gemini in cwd')
 
   console.log(failures === 0 ? '\nALL GREEN' : `\n${failures} FAILURE(S)`)
   process.exit(failures === 0 ? 0 : 1)

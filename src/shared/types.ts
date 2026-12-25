@@ -49,6 +49,9 @@ export interface ParsedSession {
   updatedAt: string | null
   sizeBytes: number
   isAgent: boolean
+  /** False when this CLI has no way to reopen the conversation (sub-agent
+   *  transcripts, Antigravity conversations…) — the UI then offers no Resume. */
+  resumable: boolean
   firstPrompt: string | null
   /** Token usage + estimated cost, aggregated from the session's assistant turns. */
   usage: TokenUsage

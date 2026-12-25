@@ -1,37 +1,39 @@
 /**
- * Gemini CLI adapter (https://github.com/google-gemini/gemini-cli).
+ * Gemini CLI / Antigravity adapter.
  *
- * The Gemini CLI stores resumable sessions per project under
- * `~/.gemini/tmp/<sha256(projectRoot)>/chats/session-*.json` — one JSON file per
- * conversation with a `sessionId`, timestamps and a flat `messages` array. The
- * same hash dir also holds `logs.json`, `shell_history` and `checkpoint-*.json`
- * (chats saved via `/chat save`), none of which are resumable sessions — the
- * file-name filter keeps them out.
+ * Since the Antigravity rebrand (gemini-cli 0.7x), conversations live in
+ * `~/.gemini/antigravity-cli/`:
  *
- * Two known limitations, deliberate for this first version:
- *  - The project hash is NOT reversible, and session files don't carry the
- *    project path, so `cwd` is null and sessions group under `dir:<hash>` with a
- *    short-hash label. (Follow-up idea: hash the cwds already known from other
- *    connectors and match them against the dir names.)
- *  - `/chat save` checkpoints use a different schema and are skipped.
+ *   brain/<conversationId>/.system_generated/logs/transcript.jsonl   ← scanned
+ *   brain/<conversationId>/.system_generated/logs/transcript_full.jsonl
+ *   conversations/<conversationId>.db     (SQLite, summaries — not scanned)
+ *   history.jsonl                         conversationId → workspace (real cwd)
  *
- * Built from the documented store format — validate against a real `~/.gemini`
- * before relying on it (tracked in the connectors issue).
+ * Transcript lines are steps: `USER_INPUT` (prompt wrapped in <USER_REQUEST>
+ * tags), `PLANNER_RESPONSE` (model turn: prose in `content`, `tool_calls`,
+ * token counters), `GENERIC` (tool output dumps) and `ERROR_MESSAGE`.
+ *
+ * Validated against a real 0.74.1 store. Known limits, deliberate for now:
+ *  - Antigravity conversations cannot be reopened from a fresh terminal
+ *    (`--resume` only indexes the legacy pre-Antigravity session store), so
+ *    sessions are `resumable: false` — list/search/preview only.
+ *  - Gemini models have no entry in pricing.ts → cost shows as “—”.
  */
+import { createReadStream, existsSync } from 'fs'
 import { readFile, stat } from 'fs/promises'
-import { existsSync } from 'fs'
+import { createInterface } from 'readline'
+import { basename, dirname, join } from 'path'
 import { homedir } from 'os'
-import { basename, join } from 'path'
 import { emptyBucket, summarizeUsage, type ModelUsageBucket } from '../lib/pricing'
-import type { ParsedResult, ParsedSession, ResumeSpec, SessionAdapter } from './types'
+import type { ParsedResult, ParsedSession, ResumeSpec, SessionAdapter, TranscriptMessage } from './types'
 
 const MAX_PROMPT_LEN = 200
 /** Upper bound on the per-session search blob (chars). Keeps the index small. */
 const MAX_SEARCH_LEN = 16000
 
-/** Store root. Env override so the selftest can point at a fixture tree. */
+/** Store root (the brain/ dir). Env override so the selftest can use fixtures. */
 function geminiRoot(): string {
-  return process.env.COGPIT_GEMINI_ROOT || join(homedir(), '.gemini', 'tmp')
+  return process.env.COGPIT_GEMINI_ROOT || join(homedir(), '.gemini', 'antigravity-cli', 'brain')
 }
 
 function num(v: unknown): number {
@@ -42,132 +44,210 @@ function str(v: unknown): string | null {
   return typeof v === 'string' && v ? v : null
 }
 
-interface GeminiMessage {
+/** A step line of transcript.jsonl (only the fields we read). */
+interface Step {
+  source?: unknown
   type?: unknown
-  role?: unknown
+  created_at?: unknown
   content?: unknown
-  text?: unknown
-  timestamp?: unknown
   model?: unknown
-  tokens?: unknown
+  input_tokens?: unknown
+  cache_read_tokens?: unknown
+  output_tokens?: unknown
+  error?: unknown
+  tool_calls?: unknown
 }
 
-/** The conversation text of one message, whatever field this CLI version used. */
-function messageText(m: GeminiMessage): string | null {
-  if (typeof m.content === 'string') return m.content
-  if (typeof m.text === 'string') return m.text
-  return null
+/** The prompt as typed, without the <USER_REQUEST> wrapper and the metadata
+ *  blocks (<ADDITIONAL_METADATA>, <USER_SETTINGS_CHANGE>…) appended by the CLI. */
+function extractUserRequest(content: string): string {
+  const m = /<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?<\/USER_REQUEST>/.exec(content)
+  return (m ? m[1] : content).trim()
 }
 
-/** user / model / other — `type` in current files, `role` kept as a fallback. */
-function messageRole(m: GeminiMessage): 'user' | 'model' | 'other' {
-  const r = str(m.type) ?? str(m.role) ?? ''
-  if (r === 'user') return 'user'
-  if (r === 'gemini' || r === 'model' || r === 'assistant') return 'model'
-  return 'other'
+/**
+ * conversationId → workspace map, read from history.jsonl next to brain/.
+ * Cached by mtime: the scan parses every conversation in a burst and the file
+ * only grows when the user prompts.
+ */
+let cwdCache: { mtimeMs: number; map: Map<string, string> } | null = null
+async function conversationCwds(): Promise<Map<string, string>> {
+  const file = join(dirname(geminiRoot()), 'history.jsonl')
+  let mtimeMs: number
+  try {
+    mtimeMs = (await stat(file)).mtimeMs
+  } catch {
+    return new Map()
+  }
+  if (cwdCache && cwdCache.mtimeMs === mtimeMs) return cwdCache.map
+  const map = new Map<string, string>()
+  try {
+    for (const line of (await readFile(file, 'utf8')).split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const e = JSON.parse(line) as Record<string, unknown>
+        const id = str(e.conversationId)
+        const ws = str(e.workspace)
+        if (id && ws) map.set(id, ws)
+      } catch {
+        /* skip malformed line */
+      }
+    }
+  } catch {
+    return new Map()
+  }
+  cwdCache = { mtimeMs, map }
+  return map
+}
+
+/** Walk transcript.jsonl, invoking cb per parsed step. Stops when cb returns false. */
+async function walkSteps(filePath: string, cb: (s: Step) => boolean | void): Promise<void> {
+  const rl = createInterface({
+    input: createReadStream(filePath, { encoding: 'utf8' }),
+    crlfDelay: Infinity
+  })
+  try {
+    for await (const line of rl) {
+      if (!line.trim()) continue
+      let s: Step
+      try {
+        s = JSON.parse(line) as Step
+      } catch {
+        continue
+      }
+      if (cb(s) === false) break
+    }
+  } finally {
+    rl.close()
+  }
 }
 
 async function parse(filePath: string, projectDir: string): Promise<ParsedResult> {
   const st = await stat(filePath)
-  const raw = JSON.parse(await readFile(filePath, 'utf8')) as Record<string, unknown>
-  const messages: GeminiMessage[] = Array.isArray(raw.messages) ? (raw.messages as GeminiMessage[]) : []
-
   let firstPrompt: string | null = null
   let messageCount = 0
+  let createdAt: string | null = null
+  let updatedAt: string | null = null
   const searchParts: string[] = []
   let searchLen = 0
   const usageByModel = new Map<string, ModelUsageBucket>()
 
-  for (const m of messages) {
-    const role = messageRole(m)
-    if (role === 'other') continue
-    messageCount++
-    const text = messageText(m)
-    if (text) {
-      if (role === 'user' && !firstPrompt) firstPrompt = text.slice(0, MAX_PROMPT_LEN)
-      if (searchLen < MAX_SEARCH_LEN) {
-        const chunk = text.slice(0, MAX_SEARCH_LEN - searchLen)
-        searchParts.push(chunk)
-        searchLen += chunk.length
-      }
-    }
-    // Model turns carry a token tally; `thoughts` are billed as output. Gemini
-    // models have no entry in pricing.ts, so cost stays null ("—" in the UI)
-    // while token counts still display.
-    if (role === 'model') {
-      const tk = (m.tokens ?? null) as Record<string, unknown> | null
-      if (tk && typeof tk === 'object') {
-        const model = str(m.model) ?? 'gemini'
-        let b = usageByModel.get(model)
-        if (!b) {
-          b = emptyBucket()
-          usageByModel.set(model, b)
-        }
-        b.inputTokens += num(tk.input)
-        b.outputTokens += num(tk.output) + num(tk.thoughts)
-        b.cacheReadTokens += num(tk.cached)
-      }
-    }
+  const pushSearch = (text: string): void => {
+    if (searchLen >= MAX_SEARCH_LEN) return
+    const chunk = text.slice(0, MAX_SEARCH_LEN - searchLen)
+    searchParts.push(chunk)
+    searchLen += chunk.length
   }
 
-  // The project hash is opaque — label the project by its short hash until a
-  // real cwd can be recovered.
-  const cwd = str(raw.projectRoot) ?? str(raw.workspaceDir) ?? str(raw.cwd)
-  const id = str(raw.sessionId) ?? basename(filePath).replace(/\.json$/i, '')
-  const createdAt = str(raw.startTime)
-  const updatedAt = str(raw.lastUpdated) ?? new Date(st.mtimeMs).toISOString()
+  await walkSteps(filePath, (s) => {
+    const at = str(s.created_at)
+    if (at) {
+      if (!createdAt) createdAt = at
+      updatedAt = at
+    }
+    if (s.type === 'USER_INPUT') {
+      const text = extractUserRequest(str(s.content) ?? '')
+      if (text) {
+        messageCount++
+        if (!firstPrompt) firstPrompt = text.slice(0, MAX_PROMPT_LEN)
+        pushSearch(text)
+      }
+    } else if (s.type === 'PLANNER_RESPONSE') {
+      messageCount++
+      const prose = str(s.content)
+      if (prose) pushSearch(prose)
+      const model = str(s.model) ?? 'gemini'
+      let b = usageByModel.get(model)
+      if (!b) {
+        b = emptyBucket()
+        usageByModel.set(model, b)
+      }
+      b.inputTokens += num(s.input_tokens)
+      b.outputTokens += num(s.output_tokens)
+      b.cacheReadTokens += num(s.cache_read_tokens)
+    }
+    // GENERIC = tool output dumps, ERROR_MESSAGE = transport errors — neither
+    // counts as a message nor feeds search.
+  })
+
+  // The conversation dir name IS the conversation id; the real cwd comes from
+  // the prompt history (the transcript itself never names the workspace).
+  const cwd = (await conversationCwds()).get(projectDir) ?? null
 
   const session: ParsedSession = {
-    id,
+    id: projectDir,
     filePath,
     projectDir,
     cwd,
     projectName: cwd ? basename(cwd) : `Gemini · ${projectDir.slice(0, 8)}`,
-    title: firstPrompt ?? `Gemini ${id.slice(0, 8)}`,
+    title: firstPrompt ?? `Gemini ${projectDir.slice(0, 8)}`,
     titleSource: firstPrompt ? 'firstMessage' : 'none',
     gitBranch: null,
-    version: str(raw.cliVersion),
+    version: null,
     messageCount,
     createdAt,
-    updatedAt,
+    updatedAt: updatedAt ?? new Date(st.mtimeMs).toISOString(),
     sizeBytes: st.size,
     isAgent: false,
+    // `gemini --resume` only indexes the legacy session store — Antigravity
+    // conversations can't be reopened from a fresh terminal.
+    resumable: false,
     firstPrompt,
     usage: summarizeUsage(usageByModel)
   }
   return { session, searchText: searchParts.join(' ').toLowerCase() }
 }
 
+async function readTranscript(filePath: string, maxMessages = 2000): Promise<TranscriptMessage[]> {
+  const messages: TranscriptMessage[] = []
+  await walkSteps(filePath, (s) => {
+    if (messages.length >= maxMessages) return false
+    const at = str(s.created_at)
+    if (s.type === 'USER_INPUT') {
+      const text = extractUserRequest(str(s.content) ?? '')
+      if (text) messages.push({ role: 'user', text, timestamp: at, tools: [] })
+    } else if (s.type === 'PLANNER_RESPONSE') {
+      const text = (str(s.content) ?? '').trim()
+      const tools: string[] = []
+      if (Array.isArray(s.tool_calls)) {
+        for (const c of s.tool_calls) {
+          const name = str((c as Record<string, unknown>)?.name)
+          if (name) tools.push(name)
+        }
+      }
+      if (text || tools.length > 0) messages.push({ role: 'assistant', text, timestamp: at, tools })
+    } else if (s.type === 'ERROR_MESSAGE') {
+      const err = str(s.error)
+      if (err) messages.push({ role: 'system', text: `⚠ ${err}`, timestamp: at, tools: [] })
+    }
+    return true
+  })
+  return messages
+}
+
 function resumeSpec(session: ParsedSession): ResumeSpec {
+  // Not reachable from the UI (sessions are resumable: false) — kept honest as
+  // “open a fresh Antigravity session in the same workspace”.
   const cwd = session.cwd || process.cwd()
-  return {
-    command: 'gemini',
-    args: ['--resume', session.id],
-    cwd,
-    display: `gemini --resume ${session.id}`
-  }
+  return { command: 'gemini', args: [], cwd, display: 'gemini' }
 }
 
 function newSessionSpec(cwd: string): ResumeSpec {
-  return {
-    command: 'gemini',
-    args: [],
-    cwd,
-    display: 'gemini'
-  }
+  return { command: 'gemini', args: [], cwd, display: 'gemini' }
 }
 
 export const geminiAdapter: SessionAdapter = {
   id: 'gemini-cli',
-  label: 'Gemini CLI',
+  label: 'Gemini (Antigravity)',
   kind: 'scanner',
-  // Only light up when the CLI has actually written its store.
+  // Only light up once the CLI has actually written its store.
   available: () => existsSync(geminiRoot()),
   rootDir: geminiRoot,
-  // `chats/session-*.json` only — logs.json, shell_history and checkpoint-*.json
-  // live in the same tree and are not resumable sessions.
-  isSessionFile: (fileName) => /^session-.*\.json$/i.test(fileName),
+  // One transcript.jsonl per conversation; transcript_full.jsonl (raw request
+  // dumps) and everything else in the tree must not match.
+  isSessionFile: (fileName) => fileName === 'transcript.jsonl',
   parse,
+  readTranscript,
   resumeSpec,
   newSessionSpec
 }
