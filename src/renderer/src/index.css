@@ -437,3 +437,104 @@
     display: none;
   }
 }
+
+/* Rendered markdown inside chat bubbles & transcript cards (Markdown.tsx).
+   Mirrors the mobile app's .md rules so a conversation reads the same on
+   desktop and phone. Containers may be pre-wrap for plain strings; marked
+   emits newlines between block tags, so reset or every tag break doubles up. */
+.md {
+  white-space: normal;
+  line-height: 1.55;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p {
+  margin: 0.4em 0;
+}
+.md strong {
+  font-weight: 700;
+  color: hsl(var(--accent));
+}
+.md em {
+  font-style: italic;
+}
+.md code {
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  background: hsl(var(--background) / 0.6);
+  border: 1px solid hsl(var(--border) / 0.5);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 0.92em;
+}
+.md pre {
+  background: hsl(var(--background) / 0.75);
+  border: 1px solid hsl(var(--border) / 0.5);
+  border-radius: 8px;
+  padding: 10px;
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+.md pre code {
+  background: none;
+  border: none;
+  padding: 0;
+}
+.md ul,
+.md ol {
+  margin: 0.4em 0;
+  padding-left: 1.3em;
+  list-style: revert;
+}
+.md li {
+  margin: 0.15em 0;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin: 0.7em 0 0.35em;
+  font-weight: 700;
+  color: hsl(var(--primary));
+}
+.md h1 {
+  font-size: 1.15em;
+}
+.md h2 {
+  font-size: 1.08em;
+}
+.md h3,
+.md h4 {
+  font-size: 1em;
+}
+.md a {
+  color: hsl(var(--primary));
+  text-decoration: underline;
+}
+.md blockquote {
+  border-left: 2px solid hsl(var(--border));
+  margin: 0.5em 0;
+  padding-left: 0.8em;
+  color: hsl(var(--muted-foreground));
+}
+.md hr {
+  border: none;
+  border-top: 1px solid hsl(var(--border) / 0.6);
+  margin: 0.7em 0;
+}
+.md table {
+  border-collapse: collapse;
+  margin: 0.5em 0;
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.md th,
+.md td {
+  border: 1px solid hsl(var(--border) / 0.6);
+  padding: 3px 8px;
+  font-size: 0.95em;
+}
