@@ -210,6 +210,8 @@ export function SettingsModal({
           </div>
         </section>
 
+        <OllamaSection settings={settings} onChange={onChange} />
+
         <MobileAccessSection />
 
         <WireguardSection />
@@ -259,6 +261,103 @@ export function SettingsModal({
         )}
       </div>
     </Modal>
+  )
+}
+
+/** Managed local-model connector: endpoint + default model for new chats. The
+ *  model list comes from the endpoint's /api/tags; when it's unreachable the
+ *  field degrades to free text so a model can still be named ahead of time. */
+function OllamaSection({
+  settings,
+  onChange
+}: {
+  settings: Settings
+  onChange: (patch: Partial<Settings>) => void
+}): JSX.Element {
+  const t = useT()
+  const [models, setModels] = useState<string[] | null>(null)
+  const [unreachable, setUnreachable] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [url, setUrl] = useState(settings.ollamaUrl)
+
+  const refresh = async (): Promise<void> => {
+    if (!window.api.ollama) return
+    setBusy(true)
+    setUnreachable(false)
+    try {
+      setModels(await window.api.ollama.models())
+    } catch {
+      setModels(null)
+      setUnreachable(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  // Probe once when Settings opens; harmless when the endpoint is down.
+  useEffect(() => {
+    void refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const commitUrl = (): void => {
+    const v = url.trim().replace(/\/+$/, '')
+    setUrl(v)
+    if (v !== settings.ollamaUrl) {
+      onChange({ ollamaUrl: v })
+      // The list belongs to the previous endpoint — reprobe on the next tick,
+      // after the setting landed in the main process.
+      setTimeout(() => void refresh(), 300)
+    }
+  }
+
+  return (
+    <section>
+      <h3 className="mb-2 font-display text-brass">{t('settings.ollama')}</h3>
+      <p className="mb-2 px-1 text-xs text-muted-foreground">{t('settings.ollamaHint')}</p>
+      <label className="mb-2 block">
+        <span className="hud-label">{t('settings.ollamaUrl')}</span>
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onBlur={commitUrl}
+          onKeyDown={(e) => e.key === 'Enter' && commitUrl()}
+          placeholder="http://localhost:11434"
+          spellCheck={false}
+          className="mt-1 w-full rounded-md border border-input bg-input/60 px-2.5 py-1.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </label>
+      <div className="flex items-end gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="hud-label">{t('settings.ollamaModel')}</span>
+          {models && models.length > 0 ? (
+            <select
+              value={settings.ollamaModel}
+              onChange={(e) => onChange({ ollamaModel: e.target.value })}
+              className="mt-1 w-full rounded-md border border-input bg-input/60 px-2 py-1.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="">{t('settings.ollamaModelNone')}</option>
+              {models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              value={settings.ollamaModel}
+              onChange={(e) => onChange({ ollamaModel: e.target.value })}
+              placeholder="qwen2.5:14b"
+              spellCheck={false}
+              className="mt-1 w-full rounded-md border border-input bg-input/60 px-2.5 py-1.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          )}
+        </label>
+        <Button variant="outline" size="sm" className="gap-1.5" onClick={() => void refresh()} disabled={busy}>
+          <RefreshCw className={cn('h-3.5 w-3.5', busy && 'animate-spin')} /> {t('settings.ollamaRefresh')}
+        </Button>
+      </div>
+      {unreachable && <p className="mt-1.5 px-1 text-xs text-destructive">{t('settings.ollamaUnreachable')}</p>}
+    </section>
   )
 }
 
