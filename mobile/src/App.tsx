@@ -8,6 +8,7 @@ import { buildProjectTree, type ProjectTreeNode } from './lib/projectTree'
 import { t, relTime, localeTag } from './lib/i18n'
 import { Markdown } from './lib/markdown'
 import { startDictation, voiceSupported, type Dictation } from './lib/speech'
+import { notifyIfBackground } from './lib/notify'
 import { capturePhoto } from './lib/camera'
 import {
   listDevices,
@@ -154,6 +155,11 @@ export function App(): JSX.Element {
   const [deviceName, setDeviceName] = useState<string | undefined>(() => lastDevice()?.name)
   const [settings, setSettings] = useState<MobileSettings>(() => loadSettings())
   const [showSettings, setShowSettings] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [showDevices, setShowDevices] = useState(false)
+  // New-conversation flow (FAB / per-project button): project → engine → model.
+  const [newChat, setNewChat] = useState<NewChatState | null>(null)
+  const [ollamaModels, setOllamaModels] = useState<string[] | null>(null)
   const [state, setState] = useState<ConnState>('connecting')
   const [info, setInfo] = useState<string | undefined>()
   const [scan, setScan] = useState<ScanPayload | null>(null)
@@ -182,6 +188,8 @@ export function App(): JSX.Element {
   const turnIdRef = useRef(0)
   // Texts we optimistically showed as our own bubble, to dedupe the tail echo.
   const pendingUserRef = useRef<string[]>([])
+  // Mirrors `busy` for the message handler (turn-end notification edge detect).
+  const busyRef = useRef(false)
 
   const refreshDevices = (): void => setDevices(listDevices())
 
@@ -243,6 +251,12 @@ export function App(): JSX.Element {
           }
           break
         case 'busy':
+          // A finished turn (true → false) pings the user if the app is in the
+          // background — mirrors the desktop's turn-end notification.
+          if (!msg.busy && busyRef.current) {
+            void notifyIfBackground(t('notif.done'), selectedRef.current?.displayTitle ?? '')
+          }
+          busyRef.current = msg.busy
           setBusy(msg.busy)
           if (msg.busy) {
             // New turn → open an activity group anchored after the question.
@@ -273,6 +287,9 @@ export function App(): JSX.Element {
               ]
             })
           }
+          break
+        case 'ollama-models':
+          setOllamaModels(msg.models)
           break
         case 'started': {
           // Our freshly-created conversation got its identity: bind the open
@@ -317,7 +334,9 @@ export function App(): JSX.Element {
   }
   // Open an EMPTY chat bound to a project only: the session is born on the PC
   // with the first message ('started' then binds id/file and subscribes).
-  const openNewChat = (group: Group): void => {
+  // `connectorId`/`version` carry the engine choice: claude (default) or a
+  // managed Ollama chat with its per-conversation model.
+  const openNewChat = (group: Group, engine?: { connectorId: 'ollama'; model: string }): void => {
     if (!group.path) return
     setSelected({
       id: '',
@@ -325,18 +344,19 @@ export function App(): JSX.Element {
       projectDir: '',
       cwd: group.path,
       projectName: group.name,
-      title: t('new.chatTitle'),
+      title: engine ? engine.model : t('new.chatTitle'),
       titleSource: 'none',
       gitBranch: null,
-      version: null,
+      version: engine?.model ?? null,
       messageCount: 0,
       createdAt: null,
       updatedAt: null,
       sizeBytes: 0,
       isAgent: false,
       firstPrompt: null,
-      displayTitle: t('new.chatTitle'),
-      projectKey: group.key
+      displayTitle: engine ? engine.model : t('new.chatTitle'),
+      projectKey: group.key,
+      connectorId: engine?.connectorId
     })
     setMessages([])
     setBusy(false)
@@ -345,6 +365,7 @@ export function App(): JSX.Element {
     setActivities([])
     pendingUserRef.current = []
   }
+  const openNewOllamaChat = (group: Group, model: string): void => openNewChat(group, { connectorId: 'ollama', model })
   const closeChat = (): void => {
     connRef.current?.send({ t: 'unsubscribe' })
     setSelected(null)
@@ -359,7 +380,14 @@ export function App(): JSX.Element {
     const mode = settings.mode
     const model = modelId(settings.model)
     // A chat without an id is a NEW conversation: no file/sessionId yet — the
-    // PC starts one in `cwd` and answers 'started' with its identity.
+    // PC starts one in `cwd` and answers 'started' with its identity. A new
+    // MANAGED chat also names its engine + per-conversation model.
+    if (!s.id && s.connectorId === 'ollama') {
+      pendingUserRef.current.push(text.trim())
+      setMessages((m) => [...m, { role: 'user', text, timestamp: null, tools: [] }])
+      connRef.current?.send({ t: 'send', connector: 'ollama', cwd: s.cwd, model: s.version, text })
+      return
+    }
     const ref = s.id ? { file: s.filePath, sessionId: s.id } : {}
     if (attachments && attachments.length > 0) {
       // No optimistic bubble: the composed user turn (caption + file paths) comes
@@ -496,9 +524,53 @@ export function App(): JSX.Element {
       ? group.name
       : deviceName || t('app.title')
 
+  // The FAB and the new-chat flow live on the browse screens (home + project),
+  // never inside a chat or before the first scan.
+  const browsing = !!scan && !selected
+
   return (
     <div className="flex h-full flex-col">
-      <Header online={state === 'ready'} title={title} onBack={goBack} onSettings={() => setShowSettings(true)} />
+      <Header
+        online={state === 'ready'}
+        title={title}
+        onBack={selected || group ? goBack : undefined}
+        onMenu={!selected && !group ? () => setDrawerOpen(true) : undefined}
+      />
+      <Drawer
+        open={drawerOpen}
+        deviceName={deviceName}
+        online={state === 'ready'}
+        onClose={() => setDrawerOpen(false)}
+        onSettings={() => {
+          setDrawerOpen(false)
+          setShowSettings(true)
+        }}
+        onDevices={() => {
+          setDrawerOpen(false)
+          setShowDevices(true)
+        }}
+        onDisconnect={() => {
+          setDrawerOpen(false)
+          disconnect()
+        }}
+      />
+      {showDevices && (
+        <div className="fixed inset-0 z-40 flex flex-col" style={{ background: 'hsl(var(--bg))' }}>
+          <Header online={state === 'ready'} title={t('devices.title')} onBack={() => setShowDevices(false)} />
+          <DeviceManager
+            devices={devices}
+            onConnect={(d) => {
+              setShowDevices(false)
+              connectDevice(d)
+            }}
+            onForget={forgetDevice}
+            onTarget={(tgt) => {
+              setShowDevices(false)
+              connectTarget(tgt)
+            }}
+          />
+        </div>
+      )}
       <SettingsSheet open={showSettings} settings={settings} onChange={changeSettings} onClose={() => setShowSettings(false)} />
       {!scan ? (
         <StateBanner state={state} info={info} onRetry={reconnect} onUnpair={disconnect} />
@@ -519,10 +591,44 @@ export function App(): JSX.Element {
           onPerm={answerPerm}
         />
       ) : group ? (
-        <SessionList group={group} onOpen={openSession} onNew={interactive ? openNewChat : undefined} liveIds={liveIds} />
+        <SessionList
+          group={group}
+          onOpen={openSession}
+          onNew={(g) => g.path && setNewChat({ step: 'engine', group: g })}
+          liveIds={liveIds}
+        />
       ) : (
         <Home scan={scan} onOpenSession={openSession} onOpenProject={setSelectedProjectKey} liveIds={liveIds} />
       )}
+      {/* Classic AI-app affordance: "+" bottom-right starts a conversation. */}
+      {browsing && (
+        <button
+          aria-label={t('new.chat')}
+          onClick={() => (group?.path ? setNewChat({ step: 'engine', group }) : setNewChat({ step: 'project' }))}
+          className="fab"
+        >
+          ＋
+        </button>
+      )}
+      <NewChatSheet
+        state={newChat}
+        groups={groups}
+        interactive={interactive}
+        models={ollamaModels}
+        onStep={(s) => {
+          if (s.step === 'model' && ollamaModels === null) connRef.current?.send({ t: 'ollama-models' })
+          setNewChat(s)
+        }}
+        onClose={() => setNewChat(null)}
+        onClaude={(g) => {
+          setNewChat(null)
+          openNewChat(g)
+        }}
+        onOllama={(g, model) => {
+          setNewChat(null)
+          openNewOllamaChat(g, model)
+        }}
+      />
     </div>
   )
 }
@@ -531,11 +637,14 @@ function Header({
   online,
   title,
   onBack,
+  onMenu,
   onSettings
 }: {
   online: boolean
   title?: string
   onBack?: () => void
+  /** Root screens: hamburger opening the drawer (ChatGPT-style). */
+  onMenu?: () => void
   onSettings?: () => void
 }): JSX.Element {
   return (
@@ -546,6 +655,16 @@ function Header({
       {onBack && (
         <button onClick={onBack} aria-label={t('nav.back')} className="-ml-1 shrink-0 rounded px-1.5 text-2xl leading-none active:opacity-60" style={{ color: 'hsl(var(--primary))' }}>
           ‹
+        </button>
+      )}
+      {!onBack && onMenu && (
+        <button
+          onClick={onMenu}
+          aria-label={t('drawer.open')}
+          className="-ml-1 shrink-0 rounded p-1.5 active:opacity-60"
+          style={{ color: 'hsl(var(--primary))' }}
+        >
+          <MenuIcon />
         </button>
       )}
       <span className={`led shrink-0 ${online ? 'led-live' : ''}`} />
@@ -1564,6 +1683,200 @@ function AttachOption({ icon, label, onClick }: { icon: ReactNode; label: string
       <span style={{ color: 'hsl(var(--primary))' }}>{icon}</span>
       {label}
     </button>
+  )
+}
+
+/** New-conversation flow state: pick a project, then the engine, then (ollama)
+ *  the model. `group` is set from the engine step onwards. */
+interface NewChatState {
+  step: 'project' | 'engine' | 'model'
+  group?: Group
+}
+
+/** ChatGPT-style slide-in drawer: settings, paired devices, connection info. */
+function Drawer({
+  open,
+  deviceName,
+  online,
+  onClose,
+  onSettings,
+  onDevices,
+  onDisconnect
+}: {
+  open: boolean
+  deviceName?: string
+  online: boolean
+  onClose: () => void
+  onSettings: () => void
+  onDevices: () => void
+  onDisconnect: () => void
+}): JSX.Element | null {
+  if (!open) return null
+  return (
+    <div className="fixed inset-0 z-40">
+      <div className="absolute inset-0" style={{ background: 'rgb(0 0 0 / 0.55)' }} onClick={onClose} />
+      <div
+        className="absolute bottom-0 left-0 top-0 flex w-72 max-w-[85vw] flex-col border-r"
+        style={{
+          background: 'hsl(var(--panel))',
+          borderColor: 'hsl(var(--border) / 0.5)',
+          paddingTop: 'max(12px, env(safe-area-inset-top))',
+          paddingBottom: 'max(12px, env(safe-area-inset-bottom))'
+        }}
+      >
+        <div className="flex items-center gap-2 px-4 pb-3">
+          <span className={`led shrink-0 ${online ? 'led-live' : ''}`} />
+          <b className="phosphor min-w-0 flex-1 truncate tracking-widest" style={{ color: 'hsl(var(--primary))' }}>
+            {t('app.title')}
+          </b>
+          <button onClick={onClose} aria-label={t('drawer.close')} className="rounded px-2 text-xl active:opacity-60" style={{ color: 'hsl(var(--muted))' }}>
+            ✕
+          </button>
+        </div>
+        <div className="px-4 pb-3 text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+          {deviceName ?? '—'} · {online ? t('drawer.connected') : t('drawer.offline')}
+        </div>
+        <div className="border-t" style={{ borderColor: 'hsl(var(--border) / 0.4)' }} />
+        <DrawerItem icon={<GearIcon />} label={t('settings.title')} onClick={onSettings} />
+        <DrawerItem icon={<PhoneIcon />} label={t('devices.title')} onClick={onDevices} />
+        <div className="flex-1" />
+        <div className="border-t" style={{ borderColor: 'hsl(var(--border) / 0.4)' }} />
+        <DrawerItem icon={<span aria-hidden>⏻</span>} label={t('drawer.disconnect')} onClick={onDisconnect} />
+      </div>
+    </div>
+  )
+}
+
+function DrawerItem({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }): JSX.Element {
+  return (
+    <button
+      onClick={onClick}
+      className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-sm active:opacity-70"
+      style={{ color: 'hsl(var(--fg))' }}
+    >
+      <span className="shrink-0" style={{ color: 'hsl(var(--primary))' }}>
+        {icon}
+      </span>
+      {label}
+    </button>
+  )
+}
+
+/** Bottom sheet of the new-conversation flow: project → engine → model. */
+function NewChatSheet({
+  state,
+  groups,
+  interactive,
+  models,
+  onStep,
+  onClose,
+  onClaude,
+  onOllama
+}: {
+  state: NewChatState | null
+  groups: Group[]
+  interactive: boolean
+  models: string[] | null
+  onStep: (s: NewChatState) => void
+  onClose: () => void
+  onClaude: (g: Group) => void
+  onOllama: (g: Group, model: string) => void
+}): JSX.Element | null {
+  const [filter, setFilter] = useState('')
+  if (!state) return null
+  const withPath = groups.filter((g) => g.path)
+  const needle = filter.trim().toLowerCase()
+  const list = needle ? withPath.filter((g) => g.name.toLowerCase().includes(needle) || (g.path ?? '').toLowerCase().includes(needle)) : withPath
+  const title = state.step === 'project' ? t('new.pickProject') : state.step === 'engine' ? t('new.pickEngine') : t('new.pickModel')
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col justify-end">
+      <div className="absolute inset-0" style={{ background: 'rgb(0 0 0 / 0.55)' }} onClick={onClose} />
+      <div
+        className="relative max-h-[75vh] overflow-y-auto rounded-t-2xl border-t p-4"
+        style={{
+          background: 'hsl(var(--panel))',
+          borderColor: 'hsl(var(--border) / 0.5)',
+          paddingBottom: 'max(16px, env(safe-area-inset-bottom))'
+        }}
+      >
+        <div className="mb-3 flex items-center justify-between">
+          <b className="phosphor tracking-widest" style={{ color: 'hsl(var(--primary))' }}>
+            {title}
+          </b>
+          <button onClick={onClose} aria-label={t('drawer.close')} className="rounded px-2 text-xl active:opacity-60" style={{ color: 'hsl(var(--muted))' }}>
+            ✕
+          </button>
+        </div>
+        {state.step === 'project' && (
+          <>
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={t('new.filterPlaceholder')}
+              className="mb-2 w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+              style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--fg))' }}
+            />
+            {list.map((g) => (
+              <SheetRow key={g.key} label={g.name} detail={g.path ?? undefined} onClick={() => onStep({ step: 'engine', group: g })} />
+            ))}
+            {list.length === 0 && <Empty>{t('projects.empty')}</Empty>}
+          </>
+        )}
+        {state.step === 'engine' && state.group && (
+          <>
+            {interactive && <SheetRow label="Claude Code" detail={t('new.engineClaudeHint')} onClick={() => onClaude(state.group as Group)} />}
+            <SheetRow label="Ollama" detail={t('new.engineOllamaHint')} onClick={() => onStep({ step: 'model', group: state.group })} />
+          </>
+        )}
+        {state.step === 'model' && state.group && (
+          <>
+            {models === null && <Empty>{t('new.modelsLoading')}</Empty>}
+            {models?.map((m) => (
+              <SheetRow key={m} label={m} onClick={() => onOllama(state.group as Group, m)} />
+            ))}
+            {models !== null && models.length === 0 && <Empty>{t('new.noModels')}</Empty>}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function SheetRow({ label, detail, onClick }: { label: string; detail?: string; onClick: () => void }): JSX.Element {
+  return (
+    <button
+      onClick={onClick}
+      className="mb-1 flex w-full flex-col rounded-xl border px-3 py-2.5 text-left active:opacity-70"
+      style={{ borderColor: 'hsl(var(--border) / 0.7)' }}
+    >
+      <span className="truncate text-sm font-medium" style={{ color: 'hsl(var(--fg))' }}>
+        {label}
+      </span>
+      {detail && (
+        <span className="truncate font-mono text-[10px]" style={{ color: 'hsl(var(--muted))' }}>
+          {detail}
+        </span>
+      )}
+    </button>
+  )
+}
+
+function MenuIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="12" x2="16" y2="12" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+    </svg>
+  )
+}
+
+function PhoneIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="7" y="2" width="10" height="20" rx="2" />
+      <line x1="11" y1="18" x2="13" y2="18" />
+    </svg>
   )
 }
 
