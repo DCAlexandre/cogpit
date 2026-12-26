@@ -1,10 +1,13 @@
 /** "Which CLI should run this new conversation?" — shown only when more than one
  *  enabled & launchable connector exists (otherwise the caller launches directly).
- *  Pure chooser: the folder was already picked by the caller. */
+ *  Picking Ollama adds a second step: choose the MODEL for this conversation
+ *  (listed live from the endpoint, defaulting to the Settings model). */
+import { useEffect, useState } from 'react'
 import type { ConnectorInfo } from '@shared/types'
 import { Modal } from './ui/modal'
 import { connectorMeta } from '@/lib/connectors'
 import { useT } from '@/lib/i18n'
+import { cn } from '@/lib/utils'
 
 interface Props {
   open: boolean
@@ -12,38 +15,99 @@ interface Props {
   /** Folder the new conversation will start in (display only). */
   cwd: string | null
   connectors: ConnectorInfo[]
-  onPick: (connectorId: string) => void
+  /** Settings default for the Ollama model (pre-selected in step 2). */
+  defaultModel: string
+  onPick: (connectorId: string, model?: string) => void
 }
 
-export function ConnectorPickModal({ open, onClose, cwd, connectors, onPick }: Props): JSX.Element {
+export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultModel, onPick }: Props): JSX.Element {
   const t = useT()
+  const [step, setStep] = useState<'connector' | 'model'>('connector')
+  const [models, setModels] = useState<string[] | null>(null)
+
+  // Fresh dialog on every open.
+  useEffect(() => {
+    if (open) {
+      setStep('connector')
+      setModels(null)
+    }
+  }, [open])
+
+  const pick = (id: string): void => {
+    if (id === 'ollama') {
+      setStep('model')
+      void window.api.ollama
+        ?.models()
+        .then((list) => setModels(list))
+        .catch(() => setModels([])) // endpoint down — the default model still shows
+      return
+    }
+    onPick(id)
+    onClose()
+  }
+
+  const pickModel = (model: string): void => {
+    onPick('ollama', model)
+    onClose()
+  }
+
+  // Default first: the pre-configured model leads the list, and stays usable
+  // even when the endpoint is down (free-typed names in Settings).
+  const modelList = models === null ? null : [...new Set([defaultModel, ...models].filter(Boolean))]
+
   return (
-    <Modal open={open} onClose={onClose} title={t('connectorpick.title')} className="max-w-md">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={step === 'connector' ? t('connectorpick.title') : t('connectorpick.modelTitle')}
+      className="max-w-md"
+    >
       {cwd && <p className="mb-3 truncate font-mono text-xs text-muted-foreground">{cwd}</p>}
-      <div className="space-y-1">
-        {connectors.map((c) => {
-          const { Icon } = connectorMeta(c.id)
-          return (
-            <button
-              key={c.id}
-              data-testid={`pick-${c.id}`}
-              onClick={() => {
-                onPick(c.id)
-                onClose()
-              }}
-              className="group flex w-full items-center gap-3 rounded-md border border-border/60 px-3 py-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/[0.06]"
-            >
-              <Icon className="h-4 w-4 shrink-0 text-primary" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm text-foreground group-hover:text-primary">{c.label}</span>
-                <span className="block font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">
-                  {t(c.kind === 'managed' ? 'settings.connectorManaged' : 'settings.connectorScanner')}
+      {step === 'connector' ? (
+        <div className="space-y-1">
+          {connectors.map((c) => {
+            const { Icon } = connectorMeta(c.id)
+            return (
+              <button
+                key={c.id}
+                data-testid={`pick-${c.id}`}
+                onClick={() => pick(c.id)}
+                className="group flex w-full items-center gap-3 rounded-md border border-border/60 px-3 py-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/[0.06]"
+              >
+                <Icon className="h-4 w-4 shrink-0 text-primary" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-foreground group-hover:text-primary">{c.label}</span>
+                  <span className="block font-mono text-[10px] uppercase tracking-wider text-muted-foreground/60">
+                    {t(c.kind === 'managed' ? 'settings.connectorManaged' : 'settings.connectorScanner')}
+                  </span>
                 </span>
-              </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {modelList === null && (
+            <p className="py-4 text-center text-sm text-muted-foreground">{t('connectorpick.modelsLoading')}</p>
+          )}
+          {modelList?.map((m) => (
+            <button
+              key={m}
+              data-testid={`pick-model-${m}`}
+              onClick={() => pickModel(m)}
+              className={cn(
+                'flex w-full items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-left font-mono text-sm transition-colors hover:border-primary/50 hover:bg-primary/[0.06]',
+                m === defaultModel && 'border-primary/40 text-primary'
+              )}
+            >
+              {m}
             </button>
-          )
-        })}
-      </div>
+          ))}
+          {modelList !== null && modelList.length === 0 && (
+            <p className="py-4 text-center text-sm text-destructive">{t('connectorpick.noModels')}</p>
+          )}
+        </div>
+      )}
     </Modal>
   )
 }

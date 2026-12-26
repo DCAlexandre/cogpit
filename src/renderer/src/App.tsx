@@ -37,7 +37,12 @@ export default function App(): JSX.Element {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>('updated')
   const [activeProject, setActiveProject] = useState<string | null>(null)
-  const [filters, setFilters] = useState<Filters>({ favoritesOnly: false, showAgents: false, showHidden: false })
+  const [filters, setFilters] = useState<Filters>({
+    favoritesOnly: false,
+    showAgents: false,
+    showHidden: false,
+    connector: null
+  })
 
   const [selected, setSelected] = useState<SessionSummary | null>(null)
   const [checked, setChecked] = useState<Set<string>>(new Set())
@@ -452,12 +457,13 @@ export default function App(): JSX.Element {
     [effectiveIntegrated, openTerminal]
   )
 
-  // New managed conversation with the configured local model: the main process
-  // creates the store file, then the dock opens its chat tab right away (the
-  // target carries a synthetic session so chat doesn't wait for the next scan).
+  // New managed conversation with a local model: per-conversation choice from
+  // the picker, falling back to the Settings default. The main process creates
+  // the store file, then the dock opens its chat tab right away (the target
+  // carries a synthetic session so chat doesn't wait for the next scan).
   const launchOllama = useCallback(
-    async (cwd: string) => {
-      const model = settings?.ollamaModel.trim()
+    async (cwd: string, chosenModel?: string) => {
+      const model = (chosenModel ?? settings?.ollamaModel ?? '').trim()
       if (!model) {
         alert(t('app.ollamaNoModel'))
         return
@@ -514,10 +520,10 @@ export default function App(): JSX.Element {
     [appInfo]
   )
 
-  /** Run a new conversation in `cwd` with a specific connector. */
+  /** Run a new conversation in `cwd` with a specific connector (+ model for Ollama). */
   const launchWith = useCallback(
-    (connectorId: string, cwd: string) => {
-      if (connectorId === 'ollama') void launchOllama(cwd)
+    (connectorId: string, cwd: string, model?: string) => {
+      if (connectorId === 'ollama') void launchOllama(cwd, model)
       else launchNew(cwd, connectorId)
     },
     [launchNew, launchOllama]
@@ -692,6 +698,7 @@ export default function App(): JSX.Element {
       if (!filters.showHidden && s.hidden) return false
       if (!filters.showHidden && hiddenKeys.has(s.projectKey)) return false
       if (filters.favoritesOnly && !s.favorite) return false
+      if (filters.connector && s.connectorId !== filters.connector) return false
       const needle = query.trim().toLowerCase()
       if (needle) {
         const hay = `${s.displayTitle} ${s.projectName} ${s.gitBranch ?? ''} ${s.firstPrompt ?? ''} ${s.cwd ?? ''}`.toLowerCase()
@@ -857,6 +864,7 @@ export default function App(): JSX.Element {
           totalSessions={totalFiltered}
           activeProject={activeProject}
           filters={filters}
+          connectors={(appInfo?.connectors ?? []).filter((c) => c.enabled)}
           onSelectProject={setActiveProject}
           onFilterChange={onFilterChange}
           onRevealProject={revealProject}
@@ -967,7 +975,8 @@ export default function App(): JSX.Element {
         onClose={() => setConnectorPick(null)}
         cwd={connectorPick}
         connectors={launchableConnectors}
-        onPick={(id) => connectorPick && launchWith(id, connectorPick)}
+        defaultModel={settings.ollamaModel}
+        onPick={(id, model) => connectorPick && launchWith(id, connectorPick, model)}
       />
       <RenameModal session={renaming} onClose={() => setRenaming(null)} onSave={renameSession} />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={() => setMenu(null)} />}

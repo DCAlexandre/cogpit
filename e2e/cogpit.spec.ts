@@ -133,8 +133,26 @@ test('new conversation asks which connector when several can launch', async () =
   await expect(page.getByTestId('pick-gemini-cli')).toBeVisible()
   await expect(page.getByTestId('pick-ollama')).toBeVisible()
   await expect(page.getByTestId('pick-codex-cli')).toBeHidden()
-  // Picking Ollama starts a managed chat straight away (no terminal) — a fresh
-  // tab appended after the one the previous test opened, hence .last().
+  // Picking Ollama adds a model step (listed from the mock endpoint, Settings
+  // default pre-highlighted), then starts a managed chat (no terminal) — a
+  // fresh tab appended after the previous test's one, hence .last().
   await page.getByTestId('pick-ollama').click()
+  await expect(page.getByTestId('pick-model-mock-model')).toBeVisible()
+  await page.getByTestId('pick-model-mock-model').click()
   await expect(page.getByPlaceholder('Message…').last()).toBeVisible()
+})
+
+test('connector filter narrows the session list', async () => {
+  // The popover closes on backdrop click (there is no Escape handler).
+  const closePopover = (): Promise<void> => page.locator('div.fixed.inset-0.z-20').click({ position: { x: 8, y: 500 } })
+  await page.getByRole('button', { name: 'Filters' }).click()
+  await page.getByText('Gemini (Antigravity)').first().click()
+  await closePopover()
+  await expect(page.getByText(GEMINI_TITLE)).toBeVisible()
+  await expect(page.getByText(CLAUDE_TITLE)).toBeHidden()
+  // Tapping the active connector again goes back to "all".
+  await page.getByRole('button', { name: 'Filters' }).click()
+  await page.getByText('Gemini (Antigravity)').first().click()
+  await closePopover()
+  await expect(page.getByText(CLAUDE_TITLE)).toBeVisible()
 })

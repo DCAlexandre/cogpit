@@ -16,6 +16,9 @@ const modals = {
     'newsession.intro': 'Choisis le dossier de travail — puis le CLI, si plusieurs sont actifs.',
     // ConnectorPickModal
     'connectorpick.title': 'Avec quel agent ?',
+    'connectorpick.modelTitle': 'Quel modèle local ?',
+    'connectorpick.modelsLoading': 'Chargement des modèles…',
+    'connectorpick.noModels': 'Aucun modèle — vérifie l’endpoint Ollama dans les Réglages.',
     'newsession.browse': 'Parcourir un dossier…',
     'newsession.recentProjects': 'projets récents',
     'newsession.filterPlaceholder': 'filtrer…',
@@ -43,6 +46,9 @@ const modals = {
     'newsession.intro': 'Pick the working folder — then the CLI, when several are enabled.',
     // ConnectorPickModal
     'connectorpick.title': 'Which agent?',
+    'connectorpick.modelTitle': 'Which local model?',
+    'connectorpick.modelsLoading': 'Loading models…',
+    'connectorpick.noModels': 'No models — check the Ollama endpoint in Settings.',
     'newsession.browse': 'Browse a folder…',
     'newsession.recentProjects': 'recent projects',
     'newsession.filterPlaceholder': 'filter…',
