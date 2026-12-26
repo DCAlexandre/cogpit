@@ -38,6 +38,9 @@ export interface Settings {
   ollamaModel: string
   /** Connector ids the user switched off (never all — ipc clamps the patch). */
   disabledConnectors: string[]
+  /** Desktop notification when a working session finishes or waits for input
+   *  while the window isn't focused. */
+  notifyOnIdle: boolean
 }
 
 /** A dock terminal persisted across restarts — enough to re-create it. */
@@ -80,7 +83,8 @@ const DEFAULT_SETTINGS: Settings = {
   mobilePort: 8790,
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: '',
-  disabledConnectors: []
+  disabledConnectors: [],
+  notifyOnIdle: true
 }
 
 const DEFAULT_TERMINALS: TerminalState = { list: [], activeKey: null }

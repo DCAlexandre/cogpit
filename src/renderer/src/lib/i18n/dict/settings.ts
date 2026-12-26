@@ -33,6 +33,9 @@ const settings = {
     'settings.chatMode': 'Mode chat',
     'settings.chatModeHint':
       'Affiche les sessions en cours comme une messagerie (pilotées via l’Agent SDK) au lieu du terminal.',
+    'settings.notifyOnIdle': 'Notifier en fin de tâche',
+    'settings.notifyOnIdleHint':
+      'Notification système quand une session qui travaillait se termine ou attend ta réponse, si la fenêtre n’est pas au premier plan.',
     'settings.ollama': 'IA locale (Ollama)',
     'settings.ollamaHint':
       'Conversations avec un modèle local servi par Ollama : Cogpit gère lui-même le fil de discussion. Ollama apparaît comme choix dans « Nouvelle conversation ».',
@@ -87,6 +90,9 @@ const settings = {
     'settings.chatMode': 'Chat mode',
     'settings.chatModeHint':
       'Show running sessions as a chat (driven via the Agent SDK) instead of the terminal.',
+    'settings.notifyOnIdle': 'Notify when a task finishes',
+    'settings.notifyOnIdleHint':
+      'System notification when a working session finishes or waits for your input, while the window is not focused.',
     'settings.ollama': 'Local AI (Ollama)',
     'settings.ollamaHint':
       'Chat with a local model served by Ollama: Cogpit manages the conversation itself. Ollama shows up as a choice in “New conversation”.',

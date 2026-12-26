@@ -69,6 +69,12 @@ async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise
  *  rebuilt on every scan. Never sent to the renderer; queried via contentSearch. */
 let contentIndex = new Map<string, string>()
 
+/** Last-scan display titles, for main-side consumers (e.g. notifications). */
+const titleById = new Map<string, string>()
+export function sessionTitle(id: string): string | undefined {
+  return titleById.get(id)
+}
+
 /** Return the ids of sessions whose conversation text contains the query. */
 export function contentSearch(query: string): string[] {
   const q = query.trim().toLowerCase()
@@ -204,6 +210,8 @@ export async function scanAll(adapters: SessionAdapter[]): Promise<ScanResult> {
     })
   }
   contentIndex = index
+  titleById.clear()
+  for (const s of sessions) titleById.set(s.id, s.displayTitle)
 
   // Build per-project rollups, keyed by the real cwd (merges duplicate dirs, and
   // sessions of the same folder from different connectors).

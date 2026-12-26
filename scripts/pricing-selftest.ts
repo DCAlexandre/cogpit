@@ -38,7 +38,10 @@ ok(JSON.stringify(rateFor('claude-3-5-haiku-20241022')) === JSON.stringify({ inp
 ok(JSON.stringify(rateFor('claude-3-haiku-20240307')) === JSON.stringify({ input: 0.25, output: 1.25 }), 'haiku 3 = $0.25/$1.25')
 ok(JSON.stringify(rateFor('claude-fable-5')) === JSON.stringify({ input: 10, output: 50 }), 'fable 5 = $10/$50')
 ok(rateFor('<synthetic>') === null, 'synthetic → unpriced (null)')
-ok(rateFor('gpt-4o') === null, 'non-Claude model → unpriced (null)')
+ok(rateFor('gpt-4o') === null, 'unknown model → unpriced (null)')
+ok(rateFor('gemini-helium-high')?.input === 1.5 && rateFor('gemini-helium-high')?.output === 7.5, 'gemini helium = $1.50/$7.50')
+ok(rateFor('gemini-hydrogen')?.input === 1.5, 'gemini hydrogen priced like helium')
+ok(rateFor('gpt-6.3-astra')?.input === 8 && rateFor('gpt-6.3-astra')?.output === 40, 'gpt-6.3 astra = $8/$40')
 
 console.log('costForModel — cache multipliers (read 0.1x, write-5m 1.25x, write-1h 2x of input)')
 const oneEach: ModelUsageBucket = {
@@ -51,6 +54,10 @@ const oneEach: ModelUsageBucket = {
 // opus 4.8: 5 + 25 + 0.5 + 6.25 + 10 = 46.75
 ok(approx(costForModel('claude-opus-4-8', oneEach) ?? -1, 46.75), 'opus 4.8 one-million-each = $46.75')
 ok(costForModel('gpt-4o', oneEach) === null, 'unpriced model → null cost')
+// vendor cache overrides: helium reads at 0.05x, no write charge → 1.5+7.5+0.075
+ok(approx(costForModel('gemini-helium-high', oneEach) ?? -1, 9.075), 'helium one-million-each = $9.075 (0.05x reads, free writes)')
+// astra: 8 + 40 + 0.4 (cached $0.40/M), writes not billed separately
+ok(approx(costForModel('gpt-6.3-astra', oneEach) ?? -1, 48.4), 'astra one-million-each = $48.40')
 
 // Real sample shape from a live .jsonl (opus 4.8, 1h cache write).
 const sample: ModelUsageBucket = {

@@ -9,8 +9,9 @@
  * eval counters feed the token tally. Same single-writer rule as the Claude
  * driver: one in-flight run per session.
  */
-import type { WebContents } from 'electron'
+import { BrowserWindow, type WebContents } from 'electron'
 import { getSettings } from '../lib/meta'
+import { notifyTurnDone } from '../lib/notify'
 import { createOllamaSession, readOllamaStore, writeOllamaStore, type OllamaStore } from '../adapters/ollama'
 import { logger } from '../lib/logger'
 
@@ -132,6 +133,9 @@ export async function ollamaSend(
       }
     }
     await flush(true)
+    // Reply complete — ping the user if they're not looking at the window.
+    const win = BrowserWindow.fromWebContents(sender)
+    void notifyTurnDone({ sessionId: args.sessionId, kind: 'ollama', focused: !!win?.isFocused(), title: store.model })
   } catch (e) {
     const aborted = run.ac.signal.aborted
     if (!aborted) {

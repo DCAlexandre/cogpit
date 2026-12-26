@@ -20,13 +20,18 @@ export interface ModelRate {
   input: number
   /** Output tokens. */
   output: number
+  /** Cache multipliers relative to `input` when a vendor deviates from the
+   *  Anthropic defaults (read 0.1×, write-5m 1.25×, write-1h 2×). */
+  cacheReadMult?: number
+  cacheWrite5mMult?: number
+  cacheWrite1hMult?: number
 }
 
 /** Human-readable month the RATES below were last checked against list prices. */
-export const PRICES_AS_OF = '2026-06'
+export const PRICES_AS_OF = '2026-12'
 
-// Cache token prices are multiples of the model's base input price (Anthropic
-// list pricing is uniform across models on these multipliers).
+// Default cache multipliers over the model's base input price (Anthropic list
+// pricing is uniform across models on these; other vendors override per rate).
 const CACHE_READ_MULT = 0.1 // a cache hit
 const CACHE_WRITE_5M_MULT = 1.25 // writing a 5-minute cache entry
 const CACHE_WRITE_1H_MULT = 2.0 // writing a 1-hour cache entry
@@ -66,6 +71,19 @@ export function rateFor(model: string): ModelRate | null {
     return { input: 5, output: 25 } // unknown opus → current
   }
 
+  // Google Gemini 3 tier (Antigravity models): Helium/Hydrogen are $1.50/$7.50,
+  // cached input $0.075 (0.05×) via implicit caching only — no write charge.
+  // Thinking tokens are billed as output (the CLI already counts them there).
+  if (m.includes('helium') || m.includes('hydrogen')) {
+    return { input: 1.5, output: 7.5, cacheReadMult: 0.05, cacheWrite5mMult: 0, cacheWrite1hMult: 0 }
+  }
+
+  // OpenAI Codex models: GPT-6.2/6.3 Astra are $8/$40, cached input $0.40
+  // (0.05×); cache writes aren't billed separately (counted as plain input).
+  if (m.includes('astra')) {
+    return { input: 8, output: 40, cacheReadMult: 0.05, cacheWrite5mMult: 0, cacheWrite1hMult: 0 }
+  }
+
   return null
 }
 
@@ -89,9 +107,9 @@ export function costForModel(model: string, b: ModelUsageBucket): number | null 
   const dollars =
     b.inputTokens * r.input +
     b.outputTokens * r.output +
-    b.cacheReadTokens * r.input * CACHE_READ_MULT +
-    b.cacheWrite5mTokens * r.input * CACHE_WRITE_5M_MULT +
-    b.cacheWrite1hTokens * r.input * CACHE_WRITE_1H_MULT
+    b.cacheReadTokens * r.input * (r.cacheReadMult ?? CACHE_READ_MULT) +
+    b.cacheWrite5mTokens * r.input * (r.cacheWrite5mMult ?? CACHE_WRITE_5M_MULT) +
+    b.cacheWrite1hTokens * r.input * (r.cacheWrite1hMult ?? CACHE_WRITE_1H_MULT)
   return dollars / PER_MILLION
 }
 
