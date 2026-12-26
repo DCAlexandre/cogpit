@@ -190,6 +190,9 @@ export function App(): JSX.Element {
   const pendingUserRef = useRef<string[]>([])
   // Mirrors `busy` for the message handler (turn-end notification edge detect).
   const busyRef = useRef(false)
+  // Mirrors `settings` for the message handler (the WS closure would be stale).
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
 
   const refreshDevices = (): void => setDevices(listDevices())
 
@@ -253,7 +256,7 @@ export function App(): JSX.Element {
         case 'busy':
           // A finished turn (true → false) pings the user if the app is in the
           // background — mirrors the desktop's turn-end notification.
-          if (!msg.busy && busyRef.current) {
+          if (!msg.busy && busyRef.current && settingsRef.current.notifyDone) {
             void notifyIfBackground(t('notif.done'), selectedRef.current?.displayTitle ?? '')
           }
           busyRef.current = msg.busy
@@ -439,7 +442,24 @@ export function App(): JSX.Element {
   }
 
   // One "navigate(-1)" step. Returns false at the root so the OS can leave the app.
+  // Overlays (drawer, sheets, full-screen pages) close before any navigation.
   const goBack = (): boolean => {
+    if (drawerOpen) {
+      setDrawerOpen(false)
+      return true
+    }
+    if (newChat) {
+      setNewChat(null)
+      return true
+    }
+    if (showSettings) {
+      setShowSettings(false)
+      return true
+    }
+    if (showDevices) {
+      setShowDevices(false)
+      return true
+    }
     if (perm) {
       setPerm(null)
       return true
@@ -510,7 +530,14 @@ export function App(): JSX.Element {
       <div className="flex h-full flex-col">
         <Header online={false} onSettings={() => setShowSettings(true)} />
         <DeviceManager devices={devices} onConnect={connectDevice} onForget={forgetDevice} onTarget={connectTarget} />
-        <SettingsSheet open={showSettings} settings={settings} onChange={changeSettings} onClose={() => setShowSettings(false)} />
+        <SettingsPage
+          open={showSettings}
+          settings={settings}
+          online={false}
+          onChange={changeSettings}
+          onDevices={() => setShowSettings(false)}
+          onClose={() => setShowSettings(false)}
+        />
       </div>
     )
   }
@@ -534,13 +561,20 @@ export function App(): JSX.Element {
         online={state === 'ready'}
         title={title}
         onBack={selected || group ? goBack : undefined}
-        onMenu={!selected && !group ? () => setDrawerOpen(true) : undefined}
+        onMenu={() => setDrawerOpen(true)}
       />
       <Drawer
         open={drawerOpen}
         deviceName={deviceName}
         online={state === 'ready'}
         onClose={() => setDrawerOpen(false)}
+        onHome={() => {
+          setDrawerOpen(false)
+          setShowDevices(false)
+          setNewChat(null)
+          if (selected) closeChat()
+          setSelectedProjectKey(null)
+        }}
         onSettings={() => {
           setDrawerOpen(false)
           setShowSettings(true)
@@ -548,10 +582,6 @@ export function App(): JSX.Element {
         onDevices={() => {
           setDrawerOpen(false)
           setShowDevices(true)
-        }}
-        onDisconnect={() => {
-          setDrawerOpen(false)
-          disconnect()
         }}
       />
       {showDevices && (
@@ -571,7 +601,19 @@ export function App(): JSX.Element {
           />
         </div>
       )}
-      <SettingsSheet open={showSettings} settings={settings} onChange={changeSettings} onClose={() => setShowSettings(false)} />
+      <SettingsPage
+        open={showSettings}
+        settings={settings}
+        deviceName={deviceName}
+        host={hostOf(target.wsUrl)}
+        online={state === 'ready'}
+        onChange={changeSettings}
+        onDevices={() => {
+          setShowSettings(false)
+          setShowDevices(true)
+        }}
+        onClose={() => setShowSettings(false)}
+      />
       {!scan ? (
         <StateBanner state={state} info={info} onRetry={reconnect} onUnpair={disconnect} />
       ) : selected ? (
@@ -657,11 +699,11 @@ function Header({
           ‹
         </button>
       )}
-      {!onBack && onMenu && (
+      {onMenu && (
         <button
           onClick={onMenu}
           aria-label={t('drawer.open')}
-          className="-ml-1 shrink-0 rounded p-1.5 active:opacity-60"
+          className={`${onBack ? '' : '-ml-1 '}shrink-0 rounded p-1.5 active:opacity-60`}
           style={{ color: 'hsl(var(--primary))' }}
         >
           <MenuIcon />
@@ -870,34 +912,76 @@ function Home({
   onOpenProject: (key: string) => void
   liveIds: Set<string>
 }): JSX.Element {
+  const [query, setQuery] = useState('')
   const groups = buildGroups(scan)
   const nameByKey = new Map(groups.map((g) => [g.key, g.name]))
   const all = visibleSessions(scan)
   const live = all.filter((s) => liveIds.has(s.id))
   const recents = all.slice(0, 10)
 
+  // Search replaces the sections with a flat result list (title, project name
+  // or first prompt — matches the fields shown on a row).
+  const needle = query.trim().toLowerCase()
+  const results = needle
+    ? all
+        .filter((s) =>
+          [s.displayTitle, s.title, s.projectName, nameByKey.get(s.projectKey), s.firstPrompt].some((v) =>
+            (v ?? '').toLowerCase().includes(needle)
+          )
+        )
+        .slice(0, 50)
+    : null
+
   return (
     <div className="flex-1 overflow-y-auto">
-      {live.length > 0 && (
+      <div className="px-3 pt-3">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t('home.search')}
+          inputMode="search"
+          className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+          style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--fg))' }}
+        />
+      </div>
+      {results !== null ? (
         <>
-          <SectionLabel>{t('live.title')}</SectionLabel>
-          {live.map((s) => (
-            <SessionRow key={s.id} s={s} live projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} />
+          <SectionLabel>{t('search.results')}</SectionLabel>
+          {results.length === 0 && <Empty>{t('search.none')}</Empty>}
+          {results.map((s) => (
+            <SessionRow
+              key={s.id}
+              s={s}
+              live={liveIds.has(s.id)}
+              projectLabel={nameByKey.get(s.projectKey) ?? s.projectName}
+              onOpen={onOpenSession}
+            />
           ))}
         </>
-      )}
-      {recents.length > 0 && (
+      ) : (
         <>
-          <SectionLabel>{t('recent.title')}</SectionLabel>
-          {recents.map((s) => (
-            <SessionRow key={s.id} s={s} live={liveIds.has(s.id)} projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} />
-          ))}
-        </>
-      )}
+          {live.length > 0 && (
+            <>
+              <SectionLabel>{t('live.title')}</SectionLabel>
+              {live.map((s) => (
+                <SessionRow key={s.id} s={s} live projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} />
+              ))}
+            </>
+          )}
+          {recents.length > 0 && (
+            <>
+              <SectionLabel>{t('recent.title')}</SectionLabel>
+              {recents.map((s) => (
+                <SessionRow key={s.id} s={s} live={liveIds.has(s.id)} projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} />
+              ))}
+            </>
+          )}
 
-      <SectionLabel>{t('projects.title')}</SectionLabel>
-      {groups.length === 0 && <Empty>{t('projects.empty')}</Empty>}
-      <ProjectTree groups={groups} onOpenProject={onOpenProject} />
+          <SectionLabel>{t('projects.title')}</SectionLabel>
+          {groups.length === 0 && <Empty>{t('projects.empty')}</Empty>}
+          <ProjectTree groups={groups} onOpenProject={onOpenProject} />
+        </>
+      )}
     </div>
   )
 }
@@ -1245,72 +1329,191 @@ function OptionGroup({
   )
 }
 
-function SettingsSheet({
+/** Full-screen settings page: appearance, Claude defaults, notifications,
+ *  connection info and app version. Opens from the drawer (and the pairing
+ *  screen's gear), closes with its own back arrow or the hardware back. */
+function SettingsPage({
   open,
   settings,
+  deviceName,
+  host,
+  online,
   onChange,
+  onDevices,
   onClose
 }: {
   open: boolean
   settings: MobileSettings
+  deviceName?: string
+  host?: string
+  online: boolean
   onChange: (patch: Partial<MobileSettings>) => void
+  onDevices: () => void
   onClose: () => void
 }): JSX.Element | null {
   if (!open) return null
   return (
-    <div
-      className="fixed inset-0 z-50 flex flex-col justify-end"
-      style={{ background: 'hsl(0 0% 0% / 0.55)' }}
-      onClick={onClose}
-    >
-      <div
-        className="rounded-t-2xl border-t p-4"
-        style={{ background: 'hsl(var(--panel))', borderColor: 'hsl(var(--border))', paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <b className="phosphor tracking-widest" style={{ color: 'hsl(var(--primary))' }}>
-            {t('settings.title')}
-          </b>
-          <button onClick={onClose} className="text-sm" style={{ color: 'hsl(var(--muted))' }}>
-            {t('settings.close')}
+    <div className="fixed inset-0 z-50 flex flex-col" style={{ background: 'hsl(var(--bg))' }}>
+      <Header online={online} title={t('settings.title')} onBack={onClose} />
+      <div className="flex-1 overflow-y-auto" style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom))' }}>
+        <SectionLabel>{t('settings.appearance')}</SectionLabel>
+        <div className="px-4 pt-2">
+          <OptionGroup
+            label={t('settings.palette')}
+            value={settings.palette}
+            options={[
+              { value: 'amber', label: t('palette.amber') },
+              { value: 'pipboy', label: t('palette.pipboy') },
+              { value: 'rose', label: t('palette.rose') }
+            ]}
+            onPick={(v) => onChange({ palette: v as Palette })}
+          />
+          <OptionGroup
+            label={t('settings.scale')}
+            value={settings.scale}
+            options={[
+              { value: 'sm', label: t('scale.sm') },
+              { value: 'md', label: t('scale.md') },
+              { value: 'lg', label: t('scale.lg') }
+            ]}
+            onPick={(v) => onChange({ scale: v as Scale })}
+          />
+          <OptionGroup
+            label={t('settings.language')}
+            value={settings.language}
+            options={[
+              { value: 'auto', label: t('lang.auto') },
+              { value: 'fr', label: t('lang.fr') },
+              { value: 'en', label: t('lang.en') }
+            ]}
+            onPick={(v) => onChange({ language: v as Language })}
+          />
+          <div className="-mt-2 mb-2 text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+            {t('settings.langHint')}
+          </div>
+        </div>
+
+        <SectionLabel>{t('settings.chatDefaults')}</SectionLabel>
+        <div className="px-4 pt-2">
+          <OptionGroup
+            label={t('opt.mode')}
+            value={settings.mode}
+            options={[
+              { value: 'auto', label: t('mode.auto') },
+              { value: 'manual', label: t('mode.manual') }
+            ]}
+            onPick={(v) => onChange({ mode: v as ChatMode })}
+          />
+          <OptionGroup
+            label={t('opt.model')}
+            value={settings.model}
+            options={[
+              { value: 'default', label: t('model.default') },
+              { value: 'opus', label: t('model.opus') },
+              { value: 'sonnet', label: t('model.sonnet') },
+              { value: 'haiku', label: t('model.haiku') }
+            ]}
+            onPick={(v) => onChange({ model: v as ModelChoice })}
+          />
+          <div className="-mt-2 mb-2 text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+            {t('settings.chatDefaultsHint')}
+          </div>
+        </div>
+
+        <SectionLabel>{t('settings.notifications')}</SectionLabel>
+        <ToggleRow
+          label={t('settings.notifyDone')}
+          hint={t('settings.notifyDoneHint')}
+          on={settings.notifyDone}
+          onToggle={() => onChange({ notifyDone: !settings.notifyDone })}
+        />
+
+        <SectionLabel>{t('settings.connection')}</SectionLabel>
+        <InfoRow label={t('settings.device')} value={deviceName ?? '—'} />
+        <InfoRow label={t('settings.host')} value={host ?? '—'} />
+        <InfoRow label={t('settings.status')} value={online ? t('drawer.connected') : t('drawer.offline')} />
+        <div className="px-4 pt-3">
+          <button
+            onClick={onDevices}
+            className="w-full rounded-xl border px-3 py-2.5 text-sm font-medium active:opacity-70"
+            style={{ borderColor: 'hsl(var(--primary) / 0.5)', color: 'hsl(var(--primary))' }}
+          >
+            {t('devices.title')}
           </button>
         </div>
 
-        <OptionGroup
-          label={t('settings.palette')}
-          value={settings.palette}
-          options={[
-            { value: 'amber', label: t('palette.amber') },
-            { value: 'pipboy', label: t('palette.pipboy') },
-            { value: 'rose', label: t('palette.rose') }
-          ]}
-          onPick={(v) => onChange({ palette: v as Palette })}
-        />
-        <OptionGroup
-          label={t('settings.scale')}
-          value={settings.scale}
-          options={[
-            { value: 'sm', label: t('scale.sm') },
-            { value: 'md', label: t('scale.md') },
-            { value: 'lg', label: t('scale.lg') }
-          ]}
-          onPick={(v) => onChange({ scale: v as Scale })}
-        />
-        <OptionGroup
-          label={t('settings.language')}
-          value={settings.language}
-          options={[
-            { value: 'auto', label: t('lang.auto') },
-            { value: 'fr', label: t('lang.fr') },
-            { value: 'en', label: t('lang.en') }
-          ]}
-          onPick={(v) => onChange({ language: v as Language })}
-        />
-        <div className="text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
-          {t('settings.langHint')}
-        </div>
+        <SectionLabel>{t('settings.about')}</SectionLabel>
+        <InfoRow label={t('settings.version')} value={`Cogpit Mobile ${__APP_VERSION__}`} />
       </div>
+    </div>
+  )
+}
+
+/** A labelled switch row (notifications & co). State is never color-only: the
+ *  thumb position plus an explicit On/Off caption carry it. */
+function ToggleRow({
+  label,
+  hint,
+  on,
+  onToggle
+}: {
+  label: string
+  hint?: string
+  on: boolean
+  onToggle: () => void
+}): JSX.Element {
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      onClick={onToggle}
+      className="flex w-full items-center gap-3 px-4 py-3 text-left active:opacity-70"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm" style={{ color: 'hsl(var(--fg))' }}>
+          {label}
+        </span>
+        {hint && (
+          <span className="mt-0.5 block text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+            {hint}
+          </span>
+        )}
+      </span>
+      <span className="shrink-0 text-[11px]" style={{ color: on ? 'hsl(var(--primary))' : 'hsl(var(--muted))' }}>
+        {on ? t('common.on') : t('common.off')}
+      </span>
+      <span
+        aria-hidden
+        className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border"
+        style={
+          on
+            ? { background: 'hsl(var(--primary) / 0.9)', borderColor: 'hsl(var(--primary))' }
+            : { background: 'hsl(var(--border) / 0.35)', borderColor: 'hsl(var(--border))' }
+        }
+      >
+        <span
+          className="inline-block h-4 w-4 rounded-full"
+          style={{
+            transition: 'transform .15s',
+            transform: on ? 'translateX(24px)' : 'translateX(3px)',
+            background: on ? 'hsl(34 45% 8%)' : 'hsl(var(--muted))'
+          }}
+        />
+      </span>
+    </button>
+  )
+}
+
+/** A read-only label/value row (connection info, version…). */
+function InfoRow({ label, value }: { label: string; value: string }): JSX.Element {
+  return (
+    <div className="flex items-center gap-3 border-b px-4 py-3" style={{ borderColor: 'hsl(var(--border) / 0.3)' }}>
+      <span className="shrink-0 text-sm" style={{ color: 'hsl(var(--muted))' }}>
+        {label}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-right font-mono text-sm" style={{ color: 'hsl(var(--fg))' }}>
+        {value}
+      </span>
     </div>
   )
 }
@@ -1386,6 +1589,8 @@ function Chat({
   const galleryRef = useRef<HTMLInputElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const atBottomRef = useRef(true)
+  // State twin of atBottomRef, only for showing the "jump to bottom" button.
+  const [atBottom, setAtBottom] = useState(true)
   const dictationRef = useRef<Dictation | null>(null)
   const micBaseRef = useRef('')
 
@@ -1500,41 +1705,62 @@ function Chat({
     setAttachErr('')
     // Sending re-engages follow mode: the user expects to see their message land.
     atBottomRef.current = true
+    setAtBottom(true)
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: 'end' }))
   }
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div
-        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3"
-        onScroll={(e) => {
-          const el = e.currentTarget
-          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-        }}
-      >
-        <Timeline messages={messages} activities={activities} now={now} />
-        {perm && (
-          <div className="self-start rounded-xl border p-3 text-sm" style={{ borderColor: 'hsl(var(--primary) / 0.5)', background: 'hsl(var(--panel))' }}>
-            <div className="mb-1.5">{perm.title || t('perm.title')}</div>
-            <div className="mb-2 flex flex-wrap items-center gap-1.5">
-              <span className="chip">⚙ {perm.tool}</span>
-              {perm.detail && (
-                <span className="truncate text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
-                  {perm.detail}
-                </span>
-              )}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3"
+          onScroll={(e) => {
+            const el = e.currentTarget
+            const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+            atBottomRef.current = near
+            if (near !== atBottom) setAtBottom(near)
+          }}
+        >
+          <Timeline messages={messages} activities={activities} now={now} />
+          {perm && (
+            <div className="self-start rounded-xl border p-3 text-sm" style={{ borderColor: 'hsl(var(--primary) / 0.5)', background: 'hsl(var(--panel))' }}>
+              <div className="mb-1.5">{perm.title || t('perm.title')}</div>
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span className="chip">⚙ {perm.tool}</span>
+                {perm.detail && (
+                  <span className="truncate text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+                    {perm.detail}
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => onPerm(true)} className="flex-1 rounded-md px-3 py-1.5 font-medium" style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}>
+                  {t('perm.allow')}
+                </button>
+                <button onClick={() => onPerm(false)} className="flex-1 rounded-md border px-3 py-1.5" style={{ borderColor: 'hsl(var(--border))' }}>
+                  {t('perm.deny')}
+                </button>
+              </div>
             </div>
-            <div className="flex gap-2">
-              <button onClick={() => onPerm(true)} className="flex-1 rounded-md px-3 py-1.5 font-medium" style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}>
-                {t('perm.allow')}
-              </button>
-              <button onClick={() => onPerm(false)} className="flex-1 rounded-md border px-3 py-1.5" style={{ borderColor: 'hsl(var(--border))' }}>
-                {t('perm.deny')}
-              </button>
-            </div>
-          </div>
+          )}
+          <div ref={endRef} />
+        </div>
+        {/* Catch-up: appears once the reader scrolls away from the live tail. */}
+        {!atBottom && (
+          <button
+            onClick={() => {
+              atBottomRef.current = true
+              setAtBottom(true)
+              endRef.current?.scrollIntoView({ block: 'end' })
+            }}
+            aria-label={t('chat.scrollDown')}
+            title={t('chat.scrollDown')}
+            className="absolute bottom-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border active:opacity-60"
+            style={{ background: 'hsl(var(--panel))', borderColor: 'hsl(var(--border))', color: 'hsl(var(--primary))' }}
+          >
+            <ArrowDownIcon />
+          </button>
         )}
-        <div ref={endRef} />
       </div>
 
       {control === 'desktop' && (
@@ -1693,23 +1919,24 @@ interface NewChatState {
   group?: Group
 }
 
-/** ChatGPT-style slide-in drawer: settings, paired devices, connection info. */
+/** ChatGPT-style slide-in drawer: navigation + paired devices, settings pinned
+ *  at the bottom. Switching PCs lives in "Paired devices" (no duplicate entry). */
 function Drawer({
   open,
   deviceName,
   online,
   onClose,
+  onHome,
   onSettings,
-  onDevices,
-  onDisconnect
+  onDevices
 }: {
   open: boolean
   deviceName?: string
   online: boolean
   onClose: () => void
+  onHome: () => void
   onSettings: () => void
   onDevices: () => void
-  onDisconnect: () => void
 }): JSX.Element | null {
   if (!open) return null
   return (
@@ -1737,11 +1964,11 @@ function Drawer({
           {deviceName ?? '—'} · {online ? t('drawer.connected') : t('drawer.offline')}
         </div>
         <div className="border-t" style={{ borderColor: 'hsl(var(--border) / 0.4)' }} />
-        <DrawerItem icon={<GearIcon />} label={t('settings.title')} onClick={onSettings} />
+        <DrawerItem icon={<ChatsIcon />} label={t('drawer.conversations')} onClick={onHome} />
         <DrawerItem icon={<PhoneIcon />} label={t('devices.title')} onClick={onDevices} />
         <div className="flex-1" />
         <div className="border-t" style={{ borderColor: 'hsl(var(--border) / 0.4)' }} />
-        <DrawerItem icon={<span aria-hidden>⏻</span>} label={t('drawer.disconnect')} onClick={onDisconnect} />
+        <DrawerItem icon={<GearIcon />} label={t('settings.title')} onClick={onSettings} />
       </div>
     </div>
   )
@@ -1876,6 +2103,23 @@ function PhoneIcon(): JSX.Element {
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="7" y="2" width="10" height="20" rx="2" />
       <line x1="11" y1="18" x2="13" y2="18" />
+    </svg>
+  )
+}
+
+function ChatsIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  )
+}
+
+function ArrowDownIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <polyline points="19 12 12 19 5 12" />
     </svg>
   )
 }

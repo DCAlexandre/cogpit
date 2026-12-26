@@ -16,10 +16,19 @@ export interface MobileSettings {
   language: Language
   mode: ChatMode
   model: ModelChoice
+  /** Local notification when a reply finishes while the app is backgrounded. */
+  notifyDone: boolean
 }
 
 const KEY = 'cogpit.settings.v1'
-const DEFAULTS: MobileSettings = { palette: 'amber', scale: 'md', language: 'auto', mode: 'auto', model: 'default' }
+const DEFAULTS: MobileSettings = {
+  palette: 'amber',
+  scale: 'md',
+  language: 'auto',
+  mode: 'auto',
+  model: 'default',
+  notifyDone: true
+}
 
 const PALETTES: Palette[] = ['amber', 'pipboy', 'rose']
 const SCALES: Scale[] = ['sm', 'md', 'lg']
@@ -37,7 +46,8 @@ export function loadSettings(): MobileSettings {
       scale: SCALES.includes(s.scale) ? s.scale : DEFAULTS.scale,
       language: LANGS.includes(s.language) ? s.language : DEFAULTS.language,
       mode: MODES.includes(s.mode) ? s.mode : DEFAULTS.mode,
-      model: MODELS.includes(s.model) ? s.model : DEFAULTS.model
+      model: MODELS.includes(s.model) ? s.model : DEFAULTS.model,
+      notifyDone: typeof s.notifyDone === 'boolean' ? s.notifyDone : DEFAULTS.notifyDone
     }
   } catch {
     return { ...DEFAULTS }
