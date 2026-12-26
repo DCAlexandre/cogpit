@@ -20,6 +20,10 @@ export interface SessionSummary {
   firstPrompt: string | null
   displayTitle: string
   projectKey: string
+  /** Owning connector ('claude-code' when absent — older desktop builds). */
+  connectorId?: string
+  /** False = the owning CLI can't reopen this conversation (view-only). */
+  resumable?: boolean
   pinned?: boolean
   favorite?: boolean
   hidden?: boolean

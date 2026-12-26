@@ -956,6 +956,8 @@ function SessionRow({
           {s.pinned && <PinIcon />}
           {s.favorite && <StarIcon />}
           <div className="truncate text-sm font-medium">{s.displayTitle || s.title || s.id}</div>
+          {/* Non-claude sessions carry their connector (claude = implicit default). */}
+          {connectorShort(s.connectorId) && <span className="chip shrink-0">{connectorShort(s.connectorId)}</span>}
         </div>
         <div className="mt-0.5 truncate text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
           {projectLabel ? (
@@ -1246,7 +1248,12 @@ function Chat({
   onSend: (text: string, attachments?: Attachment[]) => void
   onPerm: (allow: boolean) => void
 }): JSX.Element {
-  void session
+  // Who can drive this conversation from the phone: claude sessions need the
+  // interaction engine (Agent SDK + claude binary on the PC); managed Ollama
+  // chats are always drivable; gemini/codex stay view-only.
+  const connector = session.connectorId ?? 'claude-code'
+  const drivable =
+    connector === 'ollama' || (interactive && connector === 'claude-code' && !session.isAgent && session.resumable !== false)
   const [draft, setDraft] = useState('')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [attachErr, setAttachErr] = useState('')
@@ -1428,20 +1435,24 @@ function Chat({
         </div>
       )}
 
-      {interactive ? (
+      {drivable ? (
         <div
           className="border-t"
           style={{ borderColor: 'hsl(var(--border) / 0.5)', background: 'hsl(var(--panel))', paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}
         >
-          <div className="flex items-center gap-2 px-2 pt-2">
-            <ModeToggle mode={mode} onMode={onMode} />
-            <ModelSelect model={model} onModel={onModel} />
-            {micErr && (
-              <span className="ml-auto truncate text-[10px]" style={{ color: 'hsl(var(--primary))' }}>
-                {micErr}
-              </span>
-            )}
-          </div>
+          {/* Mode & model pickers are Claude-specific; a managed Ollama chat is
+              bound to its own model and has no permission modes. */}
+          {connector === 'claude-code' && (
+            <div className="flex items-center gap-2 px-2 pt-2">
+              <ModeToggle mode={mode} onMode={onMode} />
+              <ModelSelect model={model} onModel={onModel} />
+              {micErr && (
+                <span className="ml-auto truncate text-[10px]" style={{ color: 'hsl(var(--primary))' }}>
+                  {micErr}
+                </span>
+              )}
+            </div>
+          )}
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5 px-2 pt-2">
               {attachments.map((a, i) => (
@@ -1464,29 +1475,33 @@ function Chat({
             <input ref={fileRef} type="file" multiple className="hidden" onChange={(e) => void onFiles(e)} />
             <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void onFiles(e)} />
             <input ref={galleryRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void onFiles(e)} />
-            <div className="relative shrink-0">
-              {plusOpen && <div className="fixed inset-0 z-10" onClick={() => setPlusOpen(false)} />}
-              <button
-                onClick={() => setPlusOpen((o) => !o)}
-                aria-label={t('attach.add')}
-                title={t('attach.add')}
-                aria-expanded={plusOpen}
-                className="flex h-10 w-10 items-center justify-center rounded-full border active:opacity-60"
-                style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--primary))' }}
-              >
-                <PlusIcon />
-              </button>
-              {plusOpen && (
-                <div
-                  className="absolute bottom-12 left-0 z-20 min-w-[210px] overflow-hidden rounded-xl border py-1"
-                  style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--panel))' }}
+            {/* Attachments ride the Claude prompt (file paths) — the managed
+                Ollama engine is text-only, so the "+" menu hides there. */}
+            {connector === 'claude-code' && (
+              <div className="relative shrink-0">
+                {plusOpen && <div className="fixed inset-0 z-10" onClick={() => setPlusOpen(false)} />}
+                <button
+                  onClick={() => setPlusOpen((o) => !o)}
+                  aria-label={t('attach.add')}
+                  title={t('attach.add')}
+                  aria-expanded={plusOpen}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border active:opacity-60"
+                  style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--primary))' }}
                 >
-                  <AttachOption icon={<PaperclipIcon />} label={t('attach.file')} onClick={() => pick(fileRef)} />
-                  {IS_TOUCH && <AttachOption icon={<CameraIcon />} label={t('attach.camera')} onClick={() => void takePhoto()} />}
-                  <AttachOption icon={<ImageIcon />} label={t('attach.gallery')} onClick={() => pick(galleryRef)} />
-                </div>
-              )}
-            </div>
+                  <PlusIcon />
+                </button>
+                {plusOpen && (
+                  <div
+                    className="absolute bottom-12 left-0 z-20 min-w-[210px] overflow-hidden rounded-xl border py-1"
+                    style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--panel))' }}
+                  >
+                    <AttachOption icon={<PaperclipIcon />} label={t('attach.file')} onClick={() => pick(fileRef)} />
+                    {IS_TOUCH && <AttachOption icon={<CameraIcon />} label={t('attach.camera')} onClick={() => void takePhoto()} />}
+                    <AttachOption icon={<ImageIcon />} label={t('attach.gallery')} onClick={() => pick(galleryRef)} />
+                  </div>
+                )}
+              </div>
+            )}
             {voiceSupported() && (
               <button
                 onClick={() => void toggleMic()}
@@ -1531,7 +1546,7 @@ function Chat({
         </div>
       ) : (
         <div className="border-t p-2 text-center text-[11px]" style={{ borderColor: 'hsl(var(--border) / 0.5)', color: 'hsl(var(--muted))' }}>
-          {t('chat.readonly')}
+          {connector === 'claude-code' ? t('chat.readonly') : t('chat.viewOnly')}
         </div>
       )}
     </div>
@@ -1550,6 +1565,20 @@ function AttachOption({ icon, label, onClick }: { icon: ReactNode; label: string
       {label}
     </button>
   )
+}
+
+/** Short badge for non-claude connectors (claude rows stay unadorned). */
+function connectorShort(id: string | undefined): string | null {
+  switch (id) {
+    case 'gemini-cli':
+      return 'gemini'
+    case 'codex-cli':
+      return 'codex'
+    case 'ollama':
+      return 'ollama'
+    default:
+      return null
+  }
 }
 
 /** Append dictated text onto whatever was typed before dictation started. */
