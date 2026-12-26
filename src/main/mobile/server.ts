@@ -14,9 +14,9 @@ import { responder, type SecureChannel } from '../../shared/mobile/crypto'
 import type { Attachment, ChatMode, ClientMsg, ServerMsg } from '../../shared/mobile/messages'
 import { scanAll } from '../lib/sessions'
 import { claudeCodeAdapter } from '../adapters/claudeCode'
-// The phone bridge is Claude-only (scan + file checks scoped to the Claude
-// root), so transcripts go straight through the Claude adapter's reader.
-const readTranscript = claudeCodeAdapter.readTranscript
+import { adapterForPath, enabledConnectors, isKnownSessionPath, readTranscriptFor } from '../adapters'
+import { getSettings } from '../lib/meta'
+import { ollamaModels, ollamaNewChat, ollamaRun, ollamaInterrupt } from '../chat/ollama'
 import { liveDockSessions } from './dockState'
 import { logger } from '../lib/logger'
 
@@ -63,6 +63,8 @@ export interface Conn {
   watchedFile: string | null
   watchListener: (() => void) | null
   sentCount: number
+  /** Managed Ollama turn in flight for this phone (abort target for interrupt). */
+  ollamaSessionId?: string | null
   /** Send an encrypted application message. Safe no-op before the handshake. */
   send: (msg: ServerMsg) => void
 }
@@ -79,12 +81,9 @@ const MIME: Record<string, string> = {
   '.woff': 'font/woff'
 }
 
-function claudeRoot(): string {
-  return claudeCodeAdapter.rootDir()
-}
-
-function underClaudeRoot(file: string): boolean {
-  return resolve(file).startsWith(resolve(claudeRoot()))
+/** File access is fenced to the connector stores (no Claude fallback). */
+function underKnownRoot(file: string): boolean {
+  return isKnownSessionPath(file)
 }
 
 export function startBridge(opts: BridgeOptions): BridgeHandle {
@@ -159,20 +158,35 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
 
   async function subscribe(conn: Conn, file: string): Promise<void> {
     unsubscribe(conn)
-    if (!underClaudeRoot(file)) {
-      conn.send({ t: 'error', message: 'file outside Claude root' })
+    if (!underKnownRoot(file)) {
+      conn.send({ t: 'error', message: 'file outside the session stores' })
       return
     }
-    const msgs = await readTranscript(file)
+    // Transcript reading goes through the owning adapter — a managed Ollama
+    // store streams its reply through the same watch + append mechanism, since
+    // the engine flushes the growing answer into the file.
+    const msgs = await readTranscriptFor(file)
     conn.sentCount = msgs.length
     conn.watchedFile = file
     conn.send({ t: 'transcript', file, messages: msgs })
+    // A managed Ollama reply STREAMS into the store: the message count stays
+    // put while the LAST message's text grows — count-based appends would miss
+    // it. Track the tail length and resend the whole (small) transcript then.
+    let tailLen = msgs.length > 0 ? msgs[msgs.length - 1].text.length : 0
     const listener = (): void => {
       void (async () => {
         try {
-          const next = await readTranscript(file)
+          const next = await readTranscriptFor(file)
+          const nextTail = next.length > 0 ? next[next.length - 1].text.length : 0
+          if (next.length < conn.sentCount || (next.length === conn.sentCount && nextTail !== tailLen)) {
+            conn.sentCount = next.length
+            tailLen = nextTail
+            conn.send({ t: 'transcript', file, messages: next })
+            return
+          }
           const fresh = next.slice(conn.sentCount)
           conn.sentCount = next.length
+          tailLen = nextTail
           for (const m of fresh) conn.send({ t: 'append', file, message: m })
         } catch {
           /* transient read error during write — ignore */
@@ -183,12 +197,29 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
     watchFile(file, { interval: 700 }, listener)
   }
 
+  /** Drive a managed Ollama turn for this phone: busy/error over the channel,
+   *  transcript content via the watched store file. */
+  async function runOllamaFor(conn: Conn, args: { sessionId: string; filePath: string; text: string }): Promise<void> {
+    conn.ollamaSessionId = args.sessionId
+    try {
+      await ollamaRun(args, {
+        onBusy: (busy) => conn.send({ t: 'busy', busy }),
+        onError: (text) => conn.send({ t: 'event', event: { kind: 'error', text } }),
+        // The phone follows the store through subscribe(); nothing extra to push.
+        onChanged: () => {}
+      })
+    } finally {
+      conn.ollamaSessionId = null
+    }
+  }
+
   async function handle(conn: Conn, msg: ClientMsg): Promise<void> {
     switch (msg.t) {
       case 'scan': {
-        // Phone bridge is Claude-only for now: its file-access checks are scoped to
-        // the Claude root, so it lists just that connector's sessions.
-        const r = await scanAll([claudeCodeAdapter])
+        // Same connector set as the desktop (enabled ones) — the phone sees
+        // claude, antigravity, codex and managed ollama sessions alike.
+        const disabled = new Set((await getSettings()).disabledConnectors)
+        const r = await scanAll(enabledConnectors(disabled))
         conn.send({
           t: 'scan',
           data: { sessions: r.sessions, projects: r.projects, stats: r.stats, generatedAt: r.generatedAt }
@@ -196,12 +227,20 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
         return
       }
       case 'transcript': {
-        if (!underClaudeRoot(msg.file)) {
-          conn.send({ t: 'error', message: 'file outside Claude root' })
+        if (!underKnownRoot(msg.file)) {
+          conn.send({ t: 'error', message: 'file outside the session stores' })
           return
         }
-        const messages = await readTranscript(msg.file)
+        const messages = await readTranscriptFor(msg.file)
         conn.send({ t: 'transcript', file: msg.file, messages })
+        return
+      }
+      case 'ollama-models': {
+        try {
+          conn.send({ t: 'ollama-models', models: await ollamaModels() })
+        } catch {
+          conn.send({ t: 'ollama-models', models: [] })
+        }
         return
       }
       case 'subscribe':
@@ -210,7 +249,24 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
       case 'unsubscribe':
         unsubscribe(conn)
         return
-      case 'send':
+      case 'send': {
+        // NEW managed conversation from the phone: create the store session,
+        // hand its identity back ('started' → the phone subscribes), then run.
+        if (msg.connector === 'ollama' && !msg.sessionId) {
+          if (!msg.cwd || !msg.model) {
+            conn.send({ t: 'event', event: { kind: 'error', text: 'Dossier et modèle requis.' } })
+            return
+          }
+          const res = await ollamaNewChat(msg.cwd, msg.model)
+          conn.send({ t: 'started', sessionId: res.sessionId, file: res.filePath, cwd: msg.cwd })
+          void runOllamaFor(conn, { sessionId: res.sessionId, filePath: res.filePath, text: msg.text })
+          return
+        }
+        // Existing managed conversation (routed by the file's owning store).
+        if (msg.file && msg.sessionId && adapterForPath(msg.file).id === 'ollama') {
+          void runOllamaFor(conn, { sessionId: msg.sessionId, filePath: msg.file, text: msg.text })
+          return
+        }
         if (opts.interaction) {
           opts.interaction.send({
             conn,
@@ -226,11 +282,13 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
           conn.send({ t: 'error', message: 'interaction-unavailable' })
         }
         return
+      }
       case 'permission':
         opts.interaction?.permission(conn, msg.id, msg.allow)
         return
       case 'interrupt':
         opts.interaction?.interrupt(conn)
+        if (conn.ollamaSessionId) ollamaInterrupt(conn.ollamaSessionId)
         return
     }
   }

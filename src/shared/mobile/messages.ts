@@ -59,6 +59,8 @@ export type ClientMsg =
   // the model for this turn (null/undefined = the session's default model).
   // NEW CONVERSATION: omit `file`/`sessionId` and set `cwd` — the PC starts a
   // fresh session there and answers with 'started' once its id/file are known.
+  // `connector: 'ollama'` starts a MANAGED conversation instead (`model` is then
+  // the Ollama model); sends on an existing managed session route by `file`.
   | {
       t: 'send'
       file?: string
@@ -68,7 +70,9 @@ export type ClientMsg =
       attachments?: Attachment[]
       mode?: ChatMode
       model?: string | null
+      connector?: string
     }
+  | { t: 'ollama-models' }
   | { t: 'permission'; id: string; allow: boolean }
   | { t: 'interrupt' }
 
@@ -90,9 +94,11 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   // interaction
   | { t: 'event'; event: AgentEvent }
-  // a phone-initiated NEW conversation got its identity (SDK init): the phone
-  // binds its chat to the session and subscribes to `file`.
+  // a phone-initiated NEW conversation got its identity (SDK init / managed
+  // store): the phone binds its chat to the session and subscribes to `file`.
   | { t: 'started'; sessionId: string; file: string; cwd: string }
+  // models served by the configured Ollama endpoint (empty when unreachable)
+  | { t: 'ollama-models'; models: string[] }
   // a live-activity step for the turn in flight on `file` (tool call / thinking)
   | { t: 'activity'; file: string; step: ActivityStep }
   // `title`/`detail` are human-readable prompt text from the SDK when available

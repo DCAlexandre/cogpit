@@ -35,6 +35,7 @@ export type ClientMsg =
   | { t: 'unsubscribe' }
   // Omit `file`/`sessionId` with a `cwd` to start a NEW conversation there —
   // the PC answers with 'started' once the fresh session's identity is known.
+  // `connector: 'ollama'` starts a MANAGED conversation (`model` = Ollama model).
   | {
       t: 'send'
       file?: string
@@ -44,7 +45,9 @@ export type ClientMsg =
       attachments?: Attachment[]
       mode?: ChatMode
       model?: string | null
+      connector?: string
     }
+  | { t: 'ollama-models' }
   | { t: 'permission'; id: string; allow: boolean }
   | { t: 'interrupt' }
 
@@ -64,6 +67,7 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   | { t: 'event'; event: AgentEvent }
   | { t: 'started'; sessionId: string; file: string; cwd: string }
+  | { t: 'ollama-models'; models: string[] }
   | { t: 'activity'; file: string; step: ActivityStep }
   | { t: 'permission'; id: string; tool: string; input: unknown; title?: string; detail?: string }
   | { t: 'busy'; busy: boolean }

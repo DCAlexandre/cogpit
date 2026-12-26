@@ -86,3 +86,15 @@ export function adapterForPath(filePath: string): SessionAdapter {
 export function readTranscriptFor(filePath: string, maxMessages?: number): Promise<TranscriptMessage[]> {
   return adapterForPath(filePath).readTranscript(filePath, maxMessages)
 }
+
+/** Strict membership test (no Claude fallback): is this file inside SOME
+ *  connector's store? The mobile bridge uses it to fence file access. */
+export function isKnownSessionPath(filePath: string): boolean {
+  return CONNECTORS.some((c) => {
+    try {
+      return isUnder(filePath, c.rootDir())
+    } catch {
+      return false
+    }
+  })
+}

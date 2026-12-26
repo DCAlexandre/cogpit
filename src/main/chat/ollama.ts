@@ -45,16 +45,30 @@ export async function ollamaNewChat(cwd: string, model: string): Promise<{ sessi
   return { sessionId: id, filePath }
 }
 
-export async function ollamaSend(
-  sender: WebContents,
-  args: { sessionId: string; filePath: string; text: string }
+/** Transport-agnostic hooks: the desktop wraps IPC, the mobile bridge wraps the
+ *  encrypted WebSocket. Transcript CONTENT travels via the store file (watched
+ *  by both surfaces) — these only carry state signals. */
+export interface OllamaRunHooks {
+  onBusy(busy: boolean): void
+  onError(text: string): void
+  /** The store file changed (new turn / stream flush) — refresh transcripts. */
+  onChanged(): void
+  /** Reply completed without error (store.model passed for the notification). */
+  onDone?(model: string): void
+}
+
+/** Run one turn of a managed conversation: append the user message, stream the
+ *  reply from the endpoint into the store, tally tokens. Single-writer per
+ *  session across ALL surfaces (desktop + every phone) via the shared runs map. */
+export async function ollamaRun(
+  args: { sessionId: string; filePath: string; text: string },
+  hooks: OllamaRunHooks
 ): Promise<void> {
   const emit = (ev: ChatEventBody): void => {
-    if (!sender.isDestroyed()) sender.send('chat:event', { sessionId: args.sessionId, ...ev })
+    if (ev.kind === 'busy') hooks.onBusy(ev.busy)
+    else hooks.onError(ev.text)
   }
-  const changed = (): void => {
-    if (!sender.isDestroyed()) sender.send('sessions:changed')
-  }
+  const changed = hooks.onChanged
   if (runs.has(args.sessionId)) {
     emit({ kind: 'error', text: 'Une réponse est déjà en cours.' })
     return
@@ -133,9 +147,7 @@ export async function ollamaSend(
       }
     }
     await flush(true)
-    // Reply complete — ping the user if they're not looking at the window.
-    const win = BrowserWindow.fromWebContents(sender)
-    void notifyTurnDone({ sessionId: args.sessionId, kind: 'ollama', focused: !!win?.isFocused(), title: store.model })
+    hooks.onDone?.(store.model)
   } catch (e) {
     const aborted = run.ac.signal.aborted
     if (!aborted) {
@@ -153,6 +165,29 @@ export async function ollamaSend(
     runs.delete(args.sessionId)
     emit({ kind: 'busy', busy: false })
   }
+}
+
+/** Desktop IPC wrapper over `ollamaRun` (chat:event + sessions:changed + a
+ *  turn-done notification when the window isn't focused). */
+export async function ollamaSend(
+  sender: WebContents,
+  args: { sessionId: string; filePath: string; text: string }
+): Promise<void> {
+  await ollamaRun(args, {
+    onBusy: (busy) => {
+      if (!sender.isDestroyed()) sender.send('chat:event', { sessionId: args.sessionId, kind: 'busy', busy })
+    },
+    onError: (text) => {
+      if (!sender.isDestroyed()) sender.send('chat:event', { sessionId: args.sessionId, kind: 'error', text })
+    },
+    onChanged: () => {
+      if (!sender.isDestroyed()) sender.send('sessions:changed')
+    },
+    onDone: (model) => {
+      const win = BrowserWindow.fromWebContents(sender)
+      void notifyTurnDone({ sessionId: args.sessionId, kind: 'ollama', focused: !!win?.isFocused(), title: model })
+    }
+  })
 }
 
 export function ollamaInterrupt(sessionId: string): void {
