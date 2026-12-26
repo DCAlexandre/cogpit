@@ -226,3 +226,25 @@ html[data-scale='lg'] {
     padding: 3px 7px;
   }
 }
+
+/* Floating "new conversation" button (classic AI-app affordance). */
+.fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 30;
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  font-size: 26px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: hsl(var(--primary));
+  color: hsl(34 45% 8%);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+}
+.fab:active {
+  opacity: 0.8;
+}
