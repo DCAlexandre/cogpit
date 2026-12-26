@@ -153,6 +153,9 @@ export interface Settings {
   /** Connector ids the user switched off (never all of them — the UI and the
    *  main process both keep at least one enabled). */
   disabledConnectors: string[]
+  /** Desktop notification when a working session finishes or waits for input
+   *  while the window isn't focused. */
+  notifyOnIdle: boolean
 }
 
 /** Status of the mobile companion bridge, surfaced in Settings. */

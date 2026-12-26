@@ -3,8 +3,9 @@ import { join } from 'path'
 import { existsSync } from 'fs'
 import { writeFile } from 'fs/promises'
 import { registerIpc } from './ipc'
-import { defaultConnector } from './adapters'
+import { availableConnectors, defaultConnector } from './adapters'
 import { startWatcher, stopWatcher } from './lib/watcher'
+import { notifyTurnDone } from './lib/notify'
 import { killAllPty, ptyStatus } from './lib/pty'
 import { initLogger, logger } from './lib/logger'
 import { createTray, hasTray } from './lib/tray'
@@ -207,9 +208,17 @@ if (!gotLock) {
     // sessions first for quick takeover.
     setLiveDockNotifier((ids) => mobileBroadcast({ t: 'live', sessionIds: ids }))
     // Forward live session-state changes (idle/working/waiting, from Claude Code
-    // hooks) to the renderer so the dock LEDs reflect what each session is doing.
+    // hooks) to the renderer so the dock LEDs reflect what each session is doing,
+    // and raise a desktop notification when a working session finishes or waits
+    // for input while the window isn't focused.
+    const lastState = new Map<string, string>()
     startSessionStateWatcher((e) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('session:state', e)
+      const prev = lastState.get(e.sessionId)
+      lastState.set(e.sessionId, e.state)
+      if (prev === 'working' && (e.state === 'idle' || e.state === 'waiting')) {
+        void notifyTurnDone({ sessionId: e.sessionId, kind: e.state, focused: !!mainWindow?.isFocused() })
+      }
     })
     void createTray(appIcon(), {
       onOpen: showWindow,
@@ -218,10 +227,11 @@ if (!gotLock) {
         app.quit()
       }
     })
-    // Single scanner today (Claude Code). When a second scanner connector lands,
-    // watch each available connector's root here.
-    startWatcher(defaultConnector().rootDir(), notifySessionsChanged)
-    logger.info('watcher', 'started', { root: defaultConnector().rootDir() })
+    // Watch every available connector's store, so Antigravity/Codex/Ollama
+    // sessions refresh the UI without a manual rescan — like Claude's.
+    const watchRoots = availableConnectors().map((c) => c.rootDir())
+    startWatcher(watchRoots, notifySessionsChanged)
+    logger.info('watcher', 'started', { roots: watchRoots })
 
     // Auto-start the mobile bridge if the user left it enabled.
     void getSettings().then((s) => {

@@ -20,7 +20,7 @@ const panel = {
     'panel.usageCacheRead': 'Cache (lecture)',
     'panel.usageCacheWrite': 'Cache (écriture)',
     'panel.costDisclaimer':
-      "Équivalent au tarif public de l'API Anthropic (juin 2026), à titre indicatif. Avec un abonnement Claude Pro ou Max, l'usage n'est pas facturé au jeton.",
+      "Équivalent aux tarifs publics des API Anthropic, Google et OpenAI (décembre 2026), à titre indicatif. Avec un abonnement (Claude Pro/Max, ChatGPT…), l'usage n'est pas facturé au jeton.",
     'panel.fieldProject': 'Projet',
     'panel.fieldFolder': 'Dossier',
     'panel.fieldBranch': 'Branche',
@@ -63,7 +63,7 @@ const panel = {
     'panel.usageCacheRead': 'Cache (read)',
     'panel.usageCacheWrite': 'Cache (write)',
     'panel.costDisclaimer':
-      "What this would cost at Anthropic's public API rates (June 2026), for reference. On a Claude Pro or Max subscription, usage isn't billed per token.",
+      "What this would cost at Anthropic/Google/OpenAI public API rates (December 2026), for reference. On a subscription (Claude Pro/Max, ChatGPT…), usage isn't billed per token.",
     'panel.fieldProject': 'Project',
     'panel.fieldFolder': 'Folder',
     'panel.fieldBranch': 'Branch',

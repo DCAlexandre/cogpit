@@ -2,17 +2,21 @@ import chokidar, { type FSWatcher } from 'chokidar'
 
 let watcher: FSWatcher | null = null
 
-/** Watch the Claude projects root and fire (debounced) on any session change. */
-export function startWatcher(root: string, onChange: () => void): void {
+/** Watch every connector store root and fire (debounced) on any session change.
+ *  Depth 4 covers the deepest layouts: claude `<proj>/<sid>/subagents/*.jsonl`,
+ *  antigravity `<conv>/.system_generated/logs/transcript.jsonl`, codex
+ *  `YYYY/MM/DD/rollout-*.jsonl`, ollama `sessions/<id>.json`. Not-yet-created
+ *  roots are fine — chokidar just waits for them to appear. */
+export function startWatcher(roots: string[], onChange: () => void): void {
   stopWatcher()
   let timer: NodeJS.Timeout | null = null
   const debounced = (): void => {
     if (timer) clearTimeout(timer)
     timer = setTimeout(onChange, 400)
   }
-  watcher = chokidar.watch(root, {
+  watcher = chokidar.watch(roots, {
     ignoreInitial: true,
-    depth: 2,
+    depth: 4,
     awaitWriteFinish: { stabilityThreshold: 500, pollInterval: 100 }
   })
   watcher
