@@ -1,14 +1,17 @@
 import { useMemo, useState } from 'react'
 import { Layers, Star, Bot, Eye, ChevronRight, Folder, FolderGit2, SlidersHorizontal } from 'lucide-react'
-import type { ProjectSummary } from '@shared/types'
+import type { ConnectorInfo, ProjectSummary } from '@shared/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format'
+import { ConnectorIcon } from '@/lib/connectors'
 import { useT } from '@/lib/i18n'
 
 export interface Filters {
   favoritesOnly: boolean
   showAgents: boolean
   showHidden: boolean
+  /** Show only this connector's sessions (null = all). */
+  connector: string | null
 }
 
 interface Props {
@@ -17,6 +20,8 @@ interface Props {
   totalSessions: number
   activeProject: string | null
   filters: Filters
+  /** Connectors offered in the filter popover (the enabled ones). */
+  connectors: ConnectorInfo[]
   onSelectProject: (key: string | null) => void
   onFilterChange: (patch: Partial<Filters>) => void
   onRevealProject: (key: string) => void
@@ -96,6 +101,7 @@ export function Sidebar({
   totalSessions,
   activeProject,
   filters,
+  connectors,
   onSelectProject,
   onFilterChange,
   onRevealProject,
@@ -104,7 +110,7 @@ export function Sidebar({
   const t = useT()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const anyFilter = filters.favoritesOnly || filters.showAgents || filters.showHidden
+  const anyFilter = filters.favoritesOnly || filters.showAgents || filters.showHidden || !!filters.connector
 
   // Only projects that still have matching sessions under the active filters.
   const shown = useMemo(
@@ -170,6 +176,23 @@ export function Sidebar({
               active={filters.showHidden}
               onClick={() => onFilterChange({ showHidden: !filters.showHidden })}
             />
+            {connectors.length > 1 && (
+              <>
+                <div className="px-2 pb-1 pt-2">
+                  <span className="hud-label">{t('sidebar.byConnector')}</span>
+                </div>
+                {connectors.map((c) => (
+                  <Switch
+                    key={c.id}
+                    icon={<ConnectorIcon id={c.id} className="h-3.5 w-3.5" />}
+                    label={c.label}
+                    active={filters.connector === c.id}
+                    // Single-select: tapping the active one goes back to "all".
+                    onClick={() => onFilterChange({ connector: filters.connector === c.id ? null : c.id })}
+                  />
+                ))}
+              </>
+            )}
           </div>
         </>
       )}
