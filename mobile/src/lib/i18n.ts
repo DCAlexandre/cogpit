@@ -153,7 +153,12 @@ const fr: Dict = {
   'mic.unsupported': 'Dictée vocale non disponible sur cet appareil',
   'mic.error': 'Erreur de dictée vocale',
   'activity.thinking': 'Réflexion…',
-  'activity.working': 'Claude travaille',
+  'activity.working': '{name} travaille',
+  'ollamahint.code': 'Spécialisé code',
+  'ollamahint.small': 'Léger et rapide — questions simples',
+  'ollamahint.medium': 'Équilibré — usage courant',
+  'ollamahint.large': 'Lourd — besoins complexes',
+  'ollamahint.unknown': 'Modèle local',
   'activity.starting': 'Démarrage…',
   'activity.action': 'action',
   'activity.actions': 'actions',
@@ -309,7 +314,12 @@ const en: Dict = {
   'mic.unsupported': 'Voice dictation unavailable on this device',
   'mic.error': 'Voice dictation error',
   'activity.thinking': 'Thinking…',
-  'activity.working': 'Claude is working',
+  'activity.working': '{name} is working',
+  'ollamahint.code': 'Code-focused',
+  'ollamahint.small': 'Light and fast — simple questions',
+  'ollamahint.medium': 'Balanced — everyday use',
+  'ollamahint.large': 'Heavy — complex needs',
+  'ollamahint.unknown': 'Local model',
   'activity.starting': 'Starting…',
   'activity.action': 'action',
   'activity.actions': 'actions',
@@ -326,8 +336,10 @@ function resolveLocale(): 'fr' | 'en' {
 const locale: 'fr' | 'en' = resolveLocale()
 const DICT = locale === 'fr' ? fr : en
 
-export function t(key: string): string {
-  return DICT[key] ?? en[key] ?? key
+export function t(key: string, params?: Record<string, string>): string {
+  let out = DICT[key] ?? en[key] ?? key
+  if (params) for (const [k, v] of Object.entries(params)) out = out.replace(`{${k}}`, v)
+  return out
 }
 
 /** BCP-47 tag for the active locale, for speech recognition. */

@@ -2,10 +2,11 @@
 
 # ⚙️ Cogpit
 
-**A cockpit for your Claude Code sessions.**
+**A cockpit for your coding agents — Claude Code, Codex, Gemini/Antigravity and local Ollama models.**
 
-Browse, resume and clean up every Claude Code CLI conversation from one window —
-so closing your editor or rebooting never means hunting for a lost console again.
+Browse, resume, drive and cost every AI conversation from one window (and from your
+phone): multi-engine session library, parallel terminals, cost dashboard, universal
+per-project AI profiles, and an end-to-end-encrypted mobile companion.
 
 ![license](https://img.shields.io/badge/license-MIT-c8963b)
 ![electron](https://img.shields.io/badge/Electron-33-47848f)
@@ -22,13 +23,30 @@ so closing your editor or rebooting never means hunting for a lost console again
 
 ## Why
 
-Claude Code stores every session as a `.jsonl` file under `~/.claude/projects/`.
-Great for the CLI, invisible for you: once a terminal is closed there is no list,
-no search, no "reopen that debugging session from Tuesday". Cogpit reads that store
-and turns it into a browsable, searchable, resumable library — then lets you run
-several sessions side by side without juggling terminal windows.
+Every CLI agent hides its history in its own store — Claude Code under
+`~/.claude/projects/`, Codex under `~/.codex/sessions/`, Antigravity in its brain
+folder, and local models nowhere at all. Great for the CLIs, invisible for you:
+once a terminal is closed there is no list, no search, no "reopen that debugging
+session from Tuesday", and no idea what any of it cost. Cogpit reads those stores
+(and owns one for local models) and turns them into a single browsable, searchable,
+resumable, costed library — then lets you run several sessions side by side and
+pilot them from your phone.
 
 ## Features
+
+- **Multi-engine connectors** — Claude Code, Codex CLI and Gemini/Antigravity are
+  scanned from their native stores; local **Ollama** models get managed conversations
+  that Cogpit owns end to end. Enable/disable connectors in Settings; a picker asks
+  which engine when several can start a conversation.
+- **Cost dashboard** — per-session, per-project and global token/cost estimates from
+  public list prices (Claude, Gemini, OpenAI vendor cache rules included).
+- **Universal project AI profiles** — per-folder instructions + default context files,
+  written once in the app and materialized into `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`
+  managed blocks (hand-written content preserved) and injected as a system message
+  for local models.
+- **Mobile companion** (Android, LAN-only, end-to-end encrypted) — browse, search
+  (full-text via the PC index), drive Claude and Ollama conversations, rename/pin/
+  favourite, share content from any app into a conversation, biometric lock.
 
 - **Every session in one place** — grouped into a project tree, resolved from each
   session's real `cwd` (not the lossy encoded folder name, so sessions Claude filed

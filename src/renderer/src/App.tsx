@@ -679,6 +679,18 @@ export default function App(): JSX.Element {
     [scan, removeLocally]
   )
 
+  // Stable context-menu openers: the big list components are memo()'d, so the
+  // props they receive must keep their identity between re-renders (opening the
+  // menu triggers a full App render — these keep the lists out of it).
+  const openProjectMenu = useCallback(
+    (p: ProjectSummary, x: number, y: number) => setMenu({ kind: 'project', project: p, x, y }),
+    []
+  )
+  const openSessionMenu = useCallback(
+    (s: SessionSummary, x: number, y: number) => setMenu({ kind: 'session', session: s, x, y }),
+    []
+  )
+
   const toggleCheck = useCallback((id: string) => {
     setChecked((cur) => {
       const next = new Set(cur)
@@ -872,7 +884,7 @@ export default function App(): JSX.Element {
           onSelectProject={setActiveProject}
           onFilterChange={onFilterChange}
           onRevealProject={revealProject}
-          onProjectContextMenu={(p, x, y) => setMenu({ kind: 'project', project: p, x, y })}
+          onProjectContextMenu={openProjectMenu}
         />
 
         <main className="flex min-w-0 flex-1 flex-col">
@@ -906,7 +918,7 @@ export default function App(): JSX.Element {
                 onResume={resume}
                 onTrash={trashOne}
                 onHideProject={hideProject}
-                onContextMenu={(s, x, y) => setMenu({ kind: 'session', session: s, x, y })}
+                onContextMenu={openSessionMenu}
               />
             )}
           </div>

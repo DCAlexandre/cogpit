@@ -3,6 +3,7 @@ import { X, ChevronDown, ChevronUp, TerminalSquare, Pause, Smartphone, Loader2 }
 import type { TerminalTarget, SessionState } from '@shared/types'
 import { TerminalView } from './TerminalView'
 import { ChatView } from './ChatView'
+import { connectorMeta } from '@/lib/connectors'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
@@ -168,6 +169,9 @@ export function TerminalDock({
                     filePath={chatInfo?.filePath}
                     cwd={chatInfo?.cwd ?? null}
                     active={!collapsed && term.key === activeKey}
+                    engineLabel={
+                      term.target.kind === 'resume' ? connectorMeta(term.target.session?.connectorId).label : undefined
+                    }
                   />
                 ) : warm ? (
                   <TerminalView

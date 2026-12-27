@@ -72,7 +72,8 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   | { t: 'event'; event: AgentEvent }
   | { t: 'started'; sessionId: string; file: string; cwd: string }
-  | { t: 'ollama-models'; models: string[] }
+  // `infos` (param size, family) is optional — older desktops send names only
+  | { t: 'ollama-models'; models: string[]; infos?: { name: string; paramSize: string | null; family: string | null }[] }
   | { t: 'search'; query: string; ids: string[] }
   | { t: 'activity'; file: string; step: ActivityStep }
   | { t: 'permission'; id: string; tool: string; input: unknown; title?: string; detail?: string }

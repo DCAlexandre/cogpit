@@ -130,6 +130,40 @@ function drivableSession(s: SessionSummary, interactive: boolean): boolean {
   return c === 'ollama' || (interactive && c === 'claude-code' && !s.isAgent && s.resumable !== false)
 }
 
+/** Who answers in this conversation — drives every "X is working" label. */
+function engineNameFor(s: SessionSummary): string {
+  switch (s.connectorId ?? 'claude-code') {
+    case 'ollama':
+      return s.version || 'Ollama' // version carries the per-conversation model
+    case 'gemini-cli':
+      return 'Gemini'
+    case 'codex-cli':
+      return 'Codex'
+    default:
+      return 'Claude'
+  }
+}
+
+/** A local model as the picker needs it (name + optional parameter size). */
+interface OllamaModelDetail {
+  name: string
+  paramSize: string | null
+}
+
+/** What is this local model good for? Mirrors the desktop heuristic. */
+function ollamaHintFor(m: OllamaModelDetail): string {
+  const key = /code|coder/i.test(m.name)
+    ? 'ollamahint.code'
+    : !m.paramSize || !Number.isFinite(parseFloat(m.paramSize))
+      ? 'ollamahint.unknown'
+      : parseFloat(m.paramSize) < 7
+        ? 'ollamahint.small'
+        : parseFloat(m.paramSize) <= 20
+          ? 'ollamahint.medium'
+          : 'ollamahint.large'
+  return m.paramSize ? `${m.paramSize} · ${t(key)}` : t(key)
+}
+
 /** Group conversations by project (like the desktop tree, flattened). Pinned
  *  conversations float to the top of each project, then most-recent-first. */
 function buildGroups(scan: ScanPayload): Group[] {
@@ -177,7 +211,7 @@ export function App(): JSX.Element {
   const [showDevices, setShowDevices] = useState(false)
   // New-conversation flow (FAB / per-project button): project → engine → model.
   const [newChat, setNewChat] = useState<NewChatState | null>(null)
-  const [ollamaModels, setOllamaModels] = useState<string[] | null>(null)
+  const [ollamaModels, setOllamaModels] = useState<OllamaModelDetail[] | null>(null)
   const [state, setState] = useState<ConnState>('connecting')
   const [info, setInfo] = useState<string | undefined>()
   const [scan, setScan] = useState<ScanPayload | null>(null)
@@ -364,9 +398,12 @@ export function App(): JSX.Element {
             })
           }
           break
-        case 'ollama-models':
-          setOllamaModels(msg.models)
+        case 'ollama-models': {
+          // Older desktops only send names — synthesize empty details then.
+          const byName = new Map((msg.infos ?? []).map((m) => [m.name, m]))
+          setOllamaModels(msg.models.map((name) => ({ name, paramSize: byName.get(name)?.paramSize ?? null })))
           break
+        }
         case 'search':
           setSearchHits({ query: msg.query, ids: msg.ids })
           break
@@ -2011,7 +2048,7 @@ function Chat({
             if (near !== atBottom) setAtBottom(near)
           }}
         >
-          <Timeline messages={messages} activities={activities} now={now} />
+          <Timeline messages={messages} activities={activities} now={now} engineName={engineNameFor(session)} />
           {perm && (
             <div className="self-start rounded-xl border p-3 text-sm" style={{ borderColor: 'hsl(var(--primary) / 0.5)', background: 'hsl(var(--panel))' }}>
               <div className="mb-1.5">{perm.title || t('perm.title')}</div>
@@ -2293,7 +2330,7 @@ function NewChatSheet({
   state: NewChatState | null
   groups: Group[]
   interactive: boolean
-  models: string[] | null
+  models: OllamaModelDetail[] | null
   onStep: (s: NewChatState) => void
   onClose: () => void
   onClaude: (g: Group) => void
@@ -2349,7 +2386,7 @@ function NewChatSheet({
           <>
             {models === null && <Empty>{t('new.modelsLoading')}</Empty>}
             {models?.map((m) => (
-              <SheetRow key={m} label={m} onClick={() => onOllama(state.group as Group, m)} />
+              <SheetRow key={m.name} label={m.name} detail={ollamaHintFor(m)} onClick={() => onOllama(state.group as Group, m.name)} />
             ))}
             {models !== null && models.length === 0 && <Empty>{t('new.noModels')}</Empty>}
           </>
@@ -2638,11 +2675,14 @@ function stepText(s: ActivityStep): string {
 function Timeline({
   messages,
   activities,
-  now
+  now,
+  engineName
 }: {
   messages: TranscriptMessage[]
   activities: TurnActivity[]
   now: number
+  /** Who answers here — "Claude", "Gemini", an Ollama model name… */
+  engineName: string
 }): JSX.Element {
   // Machine turns are EMPTIED (not filtered out) so indexes keep matching the
   // activity anchors; empty bubbles are skipped by the render loop below.
@@ -2658,13 +2698,13 @@ function Timeline({
     for (const a of byAnchor.get(i) ?? []) {
       // A finished turn that did no tool work (plain text answer) needs no card.
       if (a.endedAt != null && a.steps.length === 0) continue
-      items.push(<ActivityCard key={`a${a.id}`} act={a} now={now} />)
+      items.push(<ActivityCard key={`a${a.id}`} act={a} now={now} engineName={engineName} />)
     }
     if (i < cleaned.length) {
       const m = cleaned[i]
       // Tool-only steps (no prose) are represented by the activity card now, so
       // keep the chat to question → activity → answer instead of a chip per call.
-      if (m.text.trim() !== '') items.push(<Bubble key={`m${i}`} m={m} />)
+      if (m.text.trim() !== '') items.push(<Bubble key={`m${i}`} m={m} assistantLabel={engineName} />)
     }
   }
   return <>{items}</>
@@ -2672,7 +2712,7 @@ function Timeline({
 
 /** Live/collapsed card for one turn's activity: a running clock, the last action,
  *  and an expandable full history of what Claude did. */
-function ActivityCard({ act, now }: { act: TurnActivity; now: number }): JSX.Element {
+function ActivityCard({ act, now, engineName }: { act: TurnActivity; now: number; engineName: string }): JSX.Element {
   const [open, setOpen] = useState(false)
   const live = act.endedAt == null
   const elapsed = Math.max(0, Math.floor(((live ? now : (act.endedAt as number)) - act.startedAt) / 1000))
@@ -2686,7 +2726,7 @@ function ActivityCard({ act, now }: { act: TurnActivity; now: number }): JSX.Ele
       <div className="flex items-center gap-2">
         {live ? <span className="spinner-sm shrink-0" /> : <span className="shrink-0" style={{ color: 'hsl(var(--primary))' }}>✓</span>}
         <span className="min-w-0 flex-1 truncate tracking-wide" style={{ color: 'hsl(var(--primary))' }}>
-          {t('activity.working')}
+          {t('activity.working', { name: engineName })}
         </span>
         <span className="shrink-0 font-mono text-[11px] tabular-nums" style={{ color: 'hsl(var(--muted))' }}>
           {fmtElapsed(elapsed)}
@@ -2751,26 +2791,55 @@ function ModeToggle({ mode, onMode }: { mode: ChatMode; onMode: (m: ChatMode) =>
   )
 }
 
+/** Model picker chip. NOT a native <select>: the native option list is
+ *  OS-rendered and ignores the palette (white-on-white on dark devices). */
 function ModelSelect({ model, onModel }: { model: ModelChoice; onModel: (m: ModelChoice) => void }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const CHOICES: ModelChoice[] = ['default', 'opus', 'sonnet', 'haiku']
+  const label = (m: ModelChoice): string => t(`model.${m}`)
   return (
-    <label
-      className="flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px]"
-      style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--muted))' }}
-    >
-      <span aria-hidden>🧠</span>
-      <select
-        value={model}
-        onChange={(e) => onModel(e.target.value as ModelChoice)}
+    <div className="relative">
+      {open && <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />}
+      <button
+        onClick={() => setOpen((o) => !o)}
         aria-label={t('opt.model')}
-        className="bg-transparent text-[11px] outline-none"
-        style={{ color: 'hsl(var(--fg))' }}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] active:opacity-70"
+        style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--muted))' }}
       >
-        <option value="default">{t('model.default')}</option>
-        <option value="opus">{t('model.opus')}</option>
-        <option value="sonnet">{t('model.sonnet')}</option>
-        <option value="haiku">{t('model.haiku')}</option>
-      </select>
-    </label>
+        <span aria-hidden>🧠</span>
+        <span style={{ color: 'hsl(var(--fg))' }}>{label(model)}</span>
+        <span aria-hidden style={{ fontSize: 9 }}>
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label={t('opt.model')}
+          className="absolute bottom-8 left-0 z-20 min-w-[140px] overflow-hidden rounded-xl border py-1"
+          style={{ borderColor: 'hsl(var(--border))', background: 'hsl(var(--panel))' }}
+        >
+          {CHOICES.map((m) => (
+            <button
+              key={m}
+              role="option"
+              aria-selected={m === model}
+              onClick={() => {
+                onModel(m)
+                setOpen(false)
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm active:opacity-70"
+              style={m === model ? { color: 'hsl(var(--primary))' } : { color: 'hsl(var(--fg))' }}
+            >
+              <span className="w-3 shrink-0">{m === model ? '✓' : ''}</span>
+              {label(m)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -2794,13 +2863,13 @@ function MicIcon(): JSX.Element {
   )
 }
 
-function Bubble({ m }: { m: TranscriptMessage }): JSX.Element {
+function Bubble({ m, assistantLabel }: { m: TranscriptMessage; assistantLabel?: string }): JSX.Element {
   const isUser = m.role === 'user'
   return (
     <div className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
       <div className={`bubble ${isUser ? 'bubble-user' : 'bubble-assistant'} text-sm`}>
         <div className="mb-1 text-[10px] uppercase tracking-widest" style={{ color: 'hsl(var(--muted))' }}>
-          {isUser ? t('role.you') : t('role.claude')}
+          {isUser ? t('role.you') : (assistantLabel ?? t('role.claude'))}
         </div>
         {m.text && <Markdown text={m.text} />}
         {m.tools.length > 0 && (

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw, Trash2, ChevronDown, Smartphone, RotateCcw, Globe, Copy, Check, FolderDown } from 'lucide-react'
-import type { AppInfo, ClaudeInfo, DisplayFont, FontScale, LanguageSetting, MobileStatus, Palette, Settings, WireguardResult } from '@shared/types'
+import type { AppInfo, ClaudeInfo, DisplayFont, FontScale, LanguageSetting, MobileStatus, OllamaModelInfo, Palette, Settings, WireguardResult } from '@shared/types'
 import { Modal } from './ui/modal'
 import { Button } from './ui/button'
+import { Select } from './ui/select'
+import { ollamaHint } from '@/lib/ollamaHint'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
 
@@ -104,20 +106,13 @@ export function SettingsModal({
 
           <div>
             <div className="hud-label mb-1.5">{t('settings.font')}</div>
-            <div className="relative">
-              <select
-                value={settings.displayFont}
-                onChange={(e) => onChange({ displayFont: e.target.value as DisplayFont })}
-                className="h-9 w-full appearance-none rounded-md border border-input bg-input/60 pl-3 pr-8 text-sm text-foreground transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {FONTS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {t(f.key)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            </div>
+            <Select
+              value={settings.displayFont}
+              onChange={(v) => onChange({ displayFont: v as DisplayFont })}
+              options={FONTS.map((f) => ({ value: f.id, label: t(f.key) }))}
+              ariaLabel={t('settings.font')}
+              className="w-full"
+            />
             <div
               className="mt-2 rounded-md border border-border bg-background/40 px-3 py-2 text-lg text-primary"
               style={{ fontFamily: `${FONTS.find((f) => f.id === settings.displayFont)?.sample}, monospace` }}
@@ -146,20 +141,13 @@ export function SettingsModal({
 
           <div>
             <div className="hud-label mb-1.5">{t('settings.language')}</div>
-            <div className="relative">
-              <select
-                value={settings.language}
-                onChange={(e) => onChange({ language: e.target.value as LanguageSetting })}
-                className="h-9 w-full appearance-none rounded-md border border-input bg-input/60 pl-3 pr-8 text-sm text-foreground transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {LANGUAGES.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.key ? t(l.key) : l.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            </div>
+            <Select
+              value={settings.language}
+              onChange={(v) => onChange({ language: v as LanguageSetting })}
+              options={LANGUAGES.map((l) => ({ value: l.id, label: l.key ? t(l.key) : (l.label ?? l.id) }))}
+              ariaLabel={t('settings.language')}
+              className="w-full"
+            />
           </div>
         </section>
 
@@ -322,7 +310,7 @@ function OllamaSection({
   onChange: (patch: Partial<Settings>) => void
 }): JSX.Element {
   const t = useT()
-  const [models, setModels] = useState<string[] | null>(null)
+  const [models, setModels] = useState<OllamaModelInfo[] | null>(null)
   const [unreachable, setUnreachable] = useState(false)
   const [busy, setBusy] = useState(false)
   const [url, setUrl] = useState(settings.ollamaUrl)
@@ -377,18 +365,16 @@ function OllamaSection({
         <label className="min-w-0 flex-1">
           <span className="hud-label">{t('settings.ollamaModel')}</span>
           {models && models.length > 0 ? (
-            <select
+            <Select
               value={settings.ollamaModel}
-              onChange={(e) => onChange({ ollamaModel: e.target.value })}
-              className="mt-1 w-full rounded-md border border-input bg-input/60 px-2 py-1.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="">{t('settings.ollamaModelNone')}</option>
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => onChange({ ollamaModel: v })}
+              options={[
+                { value: '', label: t('settings.ollamaModelNone') },
+                ...models.map((m) => ({ value: m.name, label: m.name, hint: ollamaHint(t, m) }))
+              ]}
+              ariaLabel={t('settings.ollamaModel')}
+              className="mt-1 w-full font-mono text-xs"
+            />
           ) : (
             <input
               value={settings.ollamaModel}

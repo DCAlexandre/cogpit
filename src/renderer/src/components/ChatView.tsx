@@ -13,6 +13,8 @@ interface Props {
   /** Is this view the visible dock tab? Hidden tabs are display:none, which
    *  resets their scroll — re-activation must land back on the last message. */
   active?: boolean
+  /** Engine shown in status lines ("Ollama réfléchit…") — defaults to Claude. */
+  engineLabel?: string
 }
 
 /**
@@ -22,7 +24,7 @@ interface Props {
  * process. A session shown here has no terminal pty mounted, so there's a single
  * writer and no transcript corruption.
  */
-export function ChatView({ sessionId, filePath, cwd, active = true }: Props): JSX.Element {
+export function ChatView({ sessionId, filePath, cwd, active = true, engineLabel }: Props): JSX.Element {
   const t = useT()
   const [messages, setMessages] = useState<TranscriptMessage[]>([])
   const [pending, setPending] = useState<string[]>([]) // optimistic user echoes
@@ -121,7 +123,7 @@ export function ChatView({ sessionId, filePath, cwd, active = true }: Props): JS
         ))}
         {busy && (
           <div className="flex items-center gap-2 px-1 text-xs text-primary">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('chat.thinking')}
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('chat.thinking', { name: engineLabel ?? 'Claude' })}
           </div>
         )}
       </div>

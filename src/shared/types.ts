@@ -112,6 +112,16 @@ export interface ProjectProfile {
   updatedAt: string
 }
 
+/** One model served by an Ollama endpoint (/api/tags), described well enough
+ *  for the pickers to hint at what it's good for. */
+export interface OllamaModelInfo {
+  name: string
+  sizeBytes: number
+  /** e.g. "7.6B" — from the endpoint's details, null when unknown. */
+  paramSize: string | null
+  family: string | null
+}
+
 export interface Stats {
   totalSessions: number
   totalAgents: number
@@ -411,8 +421,8 @@ export interface CogpitApi {
   /** Managed local-model connector (Ollama): Cogpit owns these conversations.
    *  Optional — absent on an older preload. */
   ollama?: {
-    /** Model names served by the configured endpoint (throws when unreachable). */
-    models(): Promise<string[]>
+    /** Models served by the configured endpoint (throws when unreachable). */
+    models(): Promise<OllamaModelInfo[]>
     /** Create an empty managed conversation in the given folder. */
     newChat(cwd: string, model: string): Promise<{ sessionId: string; filePath: string }>
   }
