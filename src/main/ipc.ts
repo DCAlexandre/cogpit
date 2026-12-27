@@ -1,5 +1,5 @@
 import { ipcMain, shell, app, dialog, clipboard, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import { access } from 'fs/promises'
+import { access, stat } from 'fs/promises'
 import { homedir } from 'os'
 import { isAbsolute, join, relative } from 'path'
 import {
@@ -12,7 +12,7 @@ import {
   readTranscriptFor
 } from './adapters'
 import type { ParsedSession, SessionAdapter } from './adapters/types'
-import { scanAll, contentSearch } from './lib/sessions'
+import { scanAll, contentSearch, invalidateScanCache } from './lib/sessions'
 import {
   trashSession,
   deleteSessionPermanently,
@@ -79,6 +79,8 @@ function summarize(channel: string, args: any[], r: any): unknown {
       return { q: args[0], hits: Array.isArray(r) ? r.length : 0 }
     case 'sessions:transcript':
       return { msgs: Array.isArray(r) ? r.length : 0 }
+    case 'sessions:transcriptIfChanged':
+      return r ? { msgs: r.messages?.length } : { fresh: true }
     case 'session:trash':
       return { file: args[0]?.filePath }
     case 'session:deletePermanent':
@@ -105,7 +107,11 @@ function handle(channel: string, fn: (e: IpcMainInvokeEvent, ...args: any[]) => 
     const t = Date.now()
     try {
       const r = await fn(e, ...args)
-      if (!NOISY.has(channel)) logger.debug('ipc', `${channel} (${Date.now() - t}ms)`, summarize(channel, args, r))
+      const ms = Date.now() - t
+      // Transcript reads fire once per open chat tab on every library refresh —
+      // only the slow ones carry diagnostic signal, the rest is pure log spam.
+      const boring = channel.startsWith('sessions:transcript') && ms < 250
+      if (!NOISY.has(channel) && !boring) logger.debug('ipc', `${channel} (${ms}ms)`, summarize(channel, args, r))
       return r
     } catch (err) {
       logger.error('ipc', `${channel} FAILED`, err instanceof Error ? (err.stack ?? err.message) : String(err))
@@ -135,20 +141,38 @@ export function registerIpc(): void {
     return scanAll(enabledConnectors(disabled))
   })
   handle('sessions:transcript', (_e, filePath: string) => readTranscriptFor(filePath))
+  // Etag-gated transcript read: every open chat tab refreshes on each
+  // 'sessions:changed', but most tabs' files HAVEN'T changed — this costs a
+  // stat instead of a full re-parse + IPC of thousands of messages.
+  handle('sessions:transcriptIfChanged', async (_e, filePath: string, etag: string | null) => {
+    const st = await stat(filePath).catch(() => null)
+    if (!st) return null
+    const next = `${st.mtimeMs}:${st.size}`
+    if (etag && etag === next) return null
+    return { etag: next, messages: await readTranscriptFor(filePath) }
+  })
   handle('content:search', (_e, query: string) => contentSearch(query))
 
+  // Mutations the next scan must see immediately (the short scan-reuse window
+  // would otherwise serve a result from just before the change).
+  const fresh = async <T>(p: Promise<T> | T): Promise<T> => {
+    const r = await p
+    invalidateScanCache()
+    return r
+  }
+
   handle('session:trash', (_e, p: TrashPayload) =>
-    trashSession(p.filePath, { projectDir: p.projectDir, title: p.title, cwd: p.cwd, sizeBytes: p.sizeBytes })
+    fresh(trashSession(p.filePath, { projectDir: p.projectDir, title: p.title, cwd: p.cwd, sizeBytes: p.sizeBytes }))
   )
-  handle('session:deletePermanent', (_e, filePath: string) => deleteSessionPermanently(filePath))
+  handle('session:deletePermanent', (_e, filePath: string) => fresh(deleteSessionPermanently(filePath)))
 
   handle('trash:list', () => listTrash())
-  handle('trash:restore', (_e, trashId: string) => restoreTrash(trashId))
+  handle('trash:restore', (_e, trashId: string) => fresh(restoreTrash(trashId)))
   handle('trash:delete', (_e, trashId: string) => deleteFromTrash(trashId))
   handle('trash:empty', () => emptyTrash())
 
-  handle('meta:setCustom', (_e, id: string, patch: SessionCustom) => setCustom(id, patch))
-  handle('meta:setProjectHidden', (_e, projectDir: string, hidden: boolean) => setProjectHidden(projectDir, hidden))
+  handle('meta:setCustom', (_e, id: string, patch: SessionCustom) => fresh(setCustom(id, patch)))
+  handle('meta:setProjectHidden', (_e, projectDir: string, hidden: boolean) => fresh(setProjectHidden(projectDir, hidden)))
 
   handle('settings:get', () => getSettings())
   handle('terminals:get', () => getTerminals())
@@ -210,7 +234,7 @@ export function registerIpc(): void {
   // Managed local-model connector (Ollama).
   handle('ollama:models', () => ollamaModelInfos())
   handle('ollama:new', async (e, args: { cwd: string; model: string }) => {
-    const res = await ollamaNewChat(args.cwd, args.model)
+    const res = await fresh(ollamaNewChat(args.cwd, args.model))
     // The scan has a brand-new file to pick up — refresh the session list.
     if (!e.sender.isDestroyed()) e.sender.send('sessions:changed')
     return res

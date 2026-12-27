@@ -347,6 +347,12 @@ export interface CogpitApi {
   info(): Promise<AppInfo>
   scan(): Promise<ScanResult>
   transcript(filePath: string): Promise<TranscriptMessage[]>
+  /** Etag-gated read: null when the file hasn't changed since `etag` — a cheap
+   *  stat instead of re-parsing thousands of messages per library refresh. */
+  transcriptIfChanged(
+    filePath: string,
+    etag: string | null
+  ): Promise<{ etag: string; messages: TranscriptMessage[] } | null>
   /** Full-text search in conversation content; returns matching session ids. */
   contentSearch(query: string): Promise<string[]>
   trashSession(payload: TrashPayload): Promise<TrashEntry>

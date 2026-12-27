@@ -35,19 +35,38 @@ export function ChatView({ sessionId, filePath, cwd, active = true, engineLabel 
   // Follow the bottom only while the reader is already there — never yank the
   // view down under someone who scrolled up to read (same rule as mobile).
   const atBottomRef = useRef(true)
+  // Last served transcript etag: 'sessions:changed' fires for EVERY open chat
+  // tab, but most tabs' files haven't changed — the gated read costs a stat
+  // then, instead of re-parsing + shipping thousands of messages over IPC.
+  const etagRef = useRef<string | null>(null)
 
   const reload = useCallback(() => {
     if (!filePath) return
-    // A (re)loaded conversation opens on its latest message.
-    atBottomRef.current = true
-    void window.api.transcript(filePath).then((m) => {
-      setMessages(m)
+    void window.api.transcriptIfChanged(filePath, etagRef.current).then((r) => {
+      if (!r) return // unchanged — keep messages AND scroll position untouched
+      etagRef.current = r.etag
+      // A (re)loaded conversation opens on its latest message.
+      atBottomRef.current = true
+      setMessages(r.messages)
       setPending([])
     })
   }, [filePath])
 
-  useEffect(() => reload(), [reload])
+  // Switching to another conversation must forget the previous file's etag.
+  useEffect(() => {
+    etagRef.current = null
+    reload()
+  }, [reload])
   useEffect(() => window.api.onSessionsChanged(() => reload()), [reload])
+
+  // While a turn streams, poll the gated read directly: library notifications
+  // are floored (watcher MIN_GAP) so the reply would otherwise render in ~5 s
+  // chunks. Unchanged polls cost a single stat.
+  useEffect(() => {
+    if (!busy) return
+    const id = window.setInterval(() => reload(), 1200)
+    return () => window.clearInterval(id)
+  }, [busy, reload])
 
   useEffect(
     () =>
