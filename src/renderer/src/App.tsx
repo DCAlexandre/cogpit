@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff, PanelRight } from 'lucide-react'
+import { BookOpen, Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff, PanelRight } from 'lucide-react'
 import type { AppInfo, ProjectSummary, ScanResult, Settings, SessionState, SessionSummary, TerminalTarget } from '@shared/types'
 import { applyTheme, applyAppearance } from './lib/theme'
 import { LocaleContext, resolveLocale, deviceLocale, translate, type TFunc } from './lib/i18n'
@@ -16,6 +16,7 @@ import { ConnectorPickModal } from './components/ConnectorPickModal'
 import { TerminalDock, type OpenTerminal } from './components/TerminalDock'
 import { BootSequence } from './components/BootSequence'
 import { RenameModal } from './components/RenameModal'
+import { ProjectProfileModal } from './components/ProjectProfileModal'
 import { ContextMenu, type MenuItem } from './components/ui/context-menu'
 import { Button } from './components/ui/button'
 
@@ -52,6 +53,8 @@ export default function App(): JSX.Element {
   const [showTrash, setShowTrash] = useState(false)
   const [showNew, setShowNew] = useState(false)
   const [renaming, setRenaming] = useState<SessionSummary | null>(null)
+  // Project whose universal AI profile is being edited, or null.
+  const [profileFor, setProfileFor] = useState<ProjectSummary | null>(null)
   // Folder waiting for a connector choice (new-conversation picker), or null.
   const [connectorPick, setConnectorPick] = useState<string | null>(null)
   const [menu, setMenu] = useState<
@@ -822,6 +825,7 @@ export default function App(): JSX.Element {
       // One entry for every connector: the picker asks which CLI when several
       // are enabled (Ollama included — the old dedicated item merged into it).
       { label: t('menu.newConversation'), icon: <Plus className="h-3.5 w-3.5" />, onClick: () => p.cwd && startNew(p.cwd), disabled: !p.cwd },
+      { label: t('menu.aiProfile'), icon: <BookOpen className="h-3.5 w-3.5" />, onClick: () => setProfileFor(p), disabled: !p.cwd },
       { separator: true },
       { label: t('menu.openFolder'), icon: <FolderOpen className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openPath(p.cwd), disabled: !p.cwd },
       ...(ideName ? [{ label: t('menu.openInIde'), icon: <Code2 className="h-3.5 w-3.5" />, onClick: () => p.cwd && window.api.openInIde(p.cwd as string), disabled: !p.cwd }] : []),
@@ -979,6 +983,11 @@ export default function App(): JSX.Element {
         onPick={(id, model) => connectorPick && launchWith(id, connectorPick, model)}
       />
       <RenameModal session={renaming} onClose={() => setRenaming(null)} onSave={renameSession} />
+      <ProjectProfileModal
+        project={profileFor}
+        connectors={(appInfo?.connectors ?? []).filter((c) => c.enabled)}
+        onClose={() => setProfileFor(null)}
+      />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={() => setMenu(null)} />}
     </div>
     </LocaleContext.Provider>

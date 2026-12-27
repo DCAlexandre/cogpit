@@ -277,6 +277,10 @@ export async function createInteraction(): Promise<InteractionEngine | null> {
           // Load the same settings the desktop does (project over user), so the
           // auto classifier honours the project/user allow/deny/ask rules.
           settingSources: ['user', 'project', 'local'],
+          // CLI parity: the claude_code preset makes SDK-driven sessions load
+          // CLAUDE.md from the cwd — which is where the project AI profile's
+          // managed block lands — exactly like a terminal `claude` session.
+          systemPrompt: { type: 'preset', preset: 'claude_code' },
           // 'auto' = classifier + settings, only ambiguous/destructive calls
           // prompt the phone; 'manual' = prompt for everything not pre-approved.
           permissionMode: args.mode === 'manual' ? 'default' : 'auto',

@@ -54,6 +54,11 @@ const api: CogpitApi = {
   resolvePath: (cwd, candidate) => ipcRenderer.invoke('fs:resolvePath', cwd, candidate),
   openInIde: (cwd) => ipcRenderer.invoke('ide:open', cwd),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  pickFiles: (baseDir) => ipcRenderer.invoke('dialog:pickFiles', baseDir),
+  profile: {
+    get: (cwd) => ipcRenderer.invoke('profile:get', cwd),
+    set: (cwd, profile) => ipcRenderer.invoke('profile:set', cwd, profile)
+  },
   clipboard: {
     read: () => ipcRenderer.invoke('clipboard:read'),
     write: (text: string) => ipcRenderer.invoke('clipboard:write', text)

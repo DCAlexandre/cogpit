@@ -11,6 +11,7 @@
  */
 import { BrowserWindow, type WebContents } from 'electron'
 import { getSettings } from '../lib/meta'
+import { buildProfileSystem } from '../lib/projectProfile'
 import { notifyTurnDone } from '../lib/notify'
 import { createOllamaSession, readOllamaStore, writeOllamaStore, type OllamaStore } from '../adapters/ollama'
 import { logger } from '../lib/logger'
@@ -85,13 +86,20 @@ export async function ollamaRun(
     await writeOllamaStore(args.filePath, store)
     changed()
 
+    // Project AI profile: Ollama reads no AGENTS.md/CLAUDE.md, so the profile
+    // is injected as a system message AT REQUEST TIME (never persisted in the
+    // store) — edits to the profile apply to the next turn immediately.
+    const system = await buildProfileSystem(store.cwd).catch(() => null)
     const res = await fetch(`${await endpoint()}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         model: store.model,
         stream: true,
-        messages: store.messages.map((m) => ({ role: m.role, content: m.content }))
+        messages: [
+          ...(system ? [{ role: 'system', content: system }] : []),
+          ...store.messages.map((m) => ({ role: m.role, content: m.content }))
+        ]
       }),
       signal: run.ac.signal
     })
