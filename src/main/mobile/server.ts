@@ -13,7 +13,7 @@ import { watchFile, unwatchFile } from 'fs'
 import { join, normalize, resolve, extname } from 'path'
 import { responder, type SecureChannel } from '../../shared/mobile/crypto'
 import type { Attachment, ChatMode, ClientMsg, ServerMsg } from '../../shared/mobile/messages'
-import { contentSearch, scanAll } from '../lib/sessions'
+import { contentSearch, invalidateScanCache, scanAll } from '../lib/sessions'
 import { claudeCodeAdapter } from '../adapters/claudeCode'
 import { adapterForPath, enabledConnectors, isKnownSessionPath, readTranscriptFor } from '../adapters'
 import { getSettings, setCustom, type SessionCustom } from '../lib/meta'
@@ -267,6 +267,7 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
         if (typeof msg.patch.pinned === 'boolean') patch.pinned = msg.patch.pinned
         if (typeof msg.patch.favorite === 'boolean') patch.favorite = msg.patch.favorite
         await setCustom(msg.id, patch)
+        invalidateScanCache() // the refreshes below must see the change
         // Every surface refreshes: phones re-scan, the desktop re-lists.
         for (const c of conns) c.send({ t: 'sessions-changed' })
         for (const w of BrowserWindow.getAllWindows()) {

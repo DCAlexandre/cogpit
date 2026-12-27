@@ -19,6 +19,7 @@ const api: CogpitApi = {
   info: () => ipcRenderer.invoke('app:info'),
   scan: () => ipcRenderer.invoke('sessions:scan'),
   transcript: (filePath) => ipcRenderer.invoke('sessions:transcript', filePath),
+  transcriptIfChanged: (filePath, etag) => ipcRenderer.invoke('sessions:transcriptIfChanged', filePath, etag),
   contentSearch: (query) => ipcRenderer.invoke('content:search', query),
   trashSession: (payload: TrashPayload) => ipcRenderer.invoke('session:trash', payload),
   deletePermanent: (filePath) => ipcRenderer.invoke('session:deletePermanent', filePath),

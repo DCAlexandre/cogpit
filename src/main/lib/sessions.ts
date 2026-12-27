@@ -134,11 +134,40 @@ async function collectSessionFiles(
   }
 }
 
+// Single-flight + short reuse: one watcher event used to trigger SEVERAL full
+// scans at once (the renderer's rescan + one per connected phone), measured as
+// two concurrent 1–2 s scans every ~5 s. Concurrent callers now share one scan,
+// and a burst within REUSE_MS gets the previous result. Mutations that must be
+// visible immediately (trash, rename, …) call invalidateScanCache() first.
+let inflightScan: { key: string; promise: Promise<ScanResult> } | null = null
+let lastScan: { key: string; at: number; result: ScanResult } | null = null
+const SCAN_REUSE_MS = 1500
+
+export function invalidateScanCache(): void {
+  lastScan = null
+}
+
 /** Scan one or more connectors and merge their sessions into a single result.
  *  Each session is tagged with its `connectorId`; projects that span connectors
  *  (same real cwd) list every contributing connector. Passing a single connector
  *  reproduces the previous single-adapter behaviour exactly. */
 export async function scanAll(adapters: SessionAdapter[]): Promise<ScanResult> {
+  const key = adapters.map((a) => a.id).join('+')
+  if (inflightScan && inflightScan.key === key) return inflightScan.promise
+  if (lastScan && lastScan.key === key && Date.now() - lastScan.at < SCAN_REUSE_MS) return lastScan.result
+  const promise = scanAllUncached(adapters)
+    .then((result) => {
+      lastScan = { key, at: Date.now(), result }
+      return result
+    })
+    .finally(() => {
+      inflightScan = null
+    })
+  inflightScan = { key, promise }
+  return promise
+}
+
+async function scanAllUncached(adapters: SessionAdapter[]): Promise<ScanResult> {
   const t0 = Date.now()
   await loadMeta()
   const hiddenProjects = new Set(await getHiddenProjects())
