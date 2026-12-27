@@ -18,6 +18,8 @@ export interface MobileSettings {
   model: ModelChoice
   /** Local notification when a reply finishes while the app is backgrounded. */
   notifyDone: boolean
+  /** Require biometric (or device-credential) unlock on launch and foreground. */
+  biometricLock: boolean
 }
 
 const KEY = 'cogpit.settings.v1'
@@ -27,7 +29,8 @@ const DEFAULTS: MobileSettings = {
   language: 'auto',
   mode: 'auto',
   model: 'default',
-  notifyDone: true
+  notifyDone: true,
+  biometricLock: false
 }
 
 const PALETTES: Palette[] = ['amber', 'pipboy', 'rose']
@@ -47,7 +50,8 @@ export function loadSettings(): MobileSettings {
       language: LANGS.includes(s.language) ? s.language : DEFAULTS.language,
       mode: MODES.includes(s.mode) ? s.mode : DEFAULTS.mode,
       model: MODELS.includes(s.model) ? s.model : DEFAULTS.model,
-      notifyDone: typeof s.notifyDone === 'boolean' ? s.notifyDone : DEFAULTS.notifyDone
+      notifyDone: typeof s.notifyDone === 'boolean' ? s.notifyDone : DEFAULTS.notifyDone,
+      biometricLock: typeof s.biometricLock === 'boolean' ? s.biometricLock : DEFAULTS.biometricLock
     }
   } catch {
     return { ...DEFAULTS }
