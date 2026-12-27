@@ -194,6 +194,17 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
 }
 
 /**
+ * Machine-to-machine content that rides the conversation as `user` turns:
+ * harness task notifications, hook/system reminders, slash-command echoes and
+ * interrupt markers. Meaningful to the model, pure noise in a human chat view
+ * (the markdown renderer strips the XML tags and leaves garbled fragments).
+ */
+const MACHINE_USER_BLOCK_RE =
+  /^\s*(<(task-notification|system-reminder|command-name|command-message|command-args|command-contents|local-command-stdout|local-command-stderr|user-prompt-submit-hook|session-start-hook)\b|\[Request interrupted)/i
+/** The SDK's no-op marker when a turn ends without an answer being wanted. */
+const NO_RESPONSE_RE = /^\s*No response requested\.?\s*$/
+
+/**
  * Read a session into a lightweight, display-ready transcript: user/assistant
  * turns with their text and the names of any tools the assistant invoked.
  * Capped so an enormous session can't freeze the UI.
@@ -215,20 +226,28 @@ async function readTranscript(filePath: string, maxMessages = 2000): Promise<Tra
       }
       const type = d.type as string | undefined
       if (type !== 'user' && type !== 'assistant') continue
+      // Lines flagged as meta (e.g. the "local commands" caveat) aren't turns.
+      if (d.isMeta === true) continue
       const msg = d.message as Record<string, unknown> | undefined
       if (!msg) continue
+
+      // Per-BLOCK filtering: a user message can mix a machine block (reminder,
+      // notification) with the human's actual text in the same turn.
+      const keepBlock = (s: string): boolean =>
+        type === 'user' ? !MACHINE_USER_BLOCK_RE.test(s) : !NO_RESPONSE_RE.test(s)
 
       const texts: string[] = []
       const tools: string[] = []
       const content = msg.content
       if (typeof content === 'string') {
-        texts.push(content)
+        if (keepBlock(content)) texts.push(content)
       } else if (Array.isArray(content)) {
         for (const block of content) {
           if (!block || typeof block !== 'object') continue
           const b = block as Record<string, unknown>
-          if (b.type === 'text' && typeof b.text === 'string') texts.push(b.text)
-          else if (b.type === 'tool_use' && typeof b.name === 'string') tools.push(b.name)
+          if (b.type === 'text' && typeof b.text === 'string') {
+            if (keepBlock(b.text)) texts.push(b.text)
+          } else if (b.type === 'tool_use' && typeof b.name === 'string') tools.push(b.name)
           // tool_result blocks are noise in a chat view — skip them (a turn that is
           // only a tool result then has no text/tools and is dropped below).
         }
