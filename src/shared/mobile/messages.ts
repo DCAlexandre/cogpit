@@ -105,8 +105,10 @@ export type ServerMsg =
   // a phone-initiated NEW conversation got its identity (SDK init / managed
   // store): the phone binds its chat to the session and subscribes to `file`.
   | { t: 'started'; sessionId: string; file: string; cwd: string }
-  // models served by the configured Ollama endpoint (empty when unreachable)
-  | { t: 'ollama-models'; models: string[] }
+  // models served by the configured Ollama endpoint (empty when unreachable);
+  // `infos` adds pickable details (param size, family) — optional so an older
+  // phone keeps working against `models` alone.
+  | { t: 'ollama-models'; models: string[]; infos?: { name: string; paramSize: string | null; family: string | null }[] }
   // ids of sessions whose conversation text contains `query` (echoed so the
   // phone can drop stale answers while typing)
   | { t: 'search'; query: string; ids: string[] }

@@ -200,7 +200,11 @@ export function startMockOllama(): Promise<{ url: string; server: Server }> {
   const server = createServer((req, res) => {
     if (req.url?.startsWith('/api/tags')) {
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ models: [{ name: MOCK_MODEL }] }))
+      res.end(
+        JSON.stringify({
+          models: [{ name: MOCK_MODEL, size: 4_600_000_000, details: { parameter_size: '7.6B', family: 'qwen2' } }]
+        })
+      )
       return
     }
     if (req.url?.startsWith('/api/chat')) {

@@ -17,7 +17,7 @@ import { contentSearch, scanAll } from '../lib/sessions'
 import { claudeCodeAdapter } from '../adapters/claudeCode'
 import { adapterForPath, enabledConnectors, isKnownSessionPath, readTranscriptFor } from '../adapters'
 import { getSettings, setCustom, type SessionCustom } from '../lib/meta'
-import { ollamaModels, ollamaNewChat, ollamaRun, ollamaInterrupt } from '../chat/ollama'
+import { ollamaModelInfos, ollamaNewChat, ollamaRun, ollamaInterrupt } from '../chat/ollama'
 import { liveDockSessions } from './dockState'
 import { logger } from '../lib/logger'
 
@@ -238,7 +238,12 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
       }
       case 'ollama-models': {
         try {
-          conn.send({ t: 'ollama-models', models: await ollamaModels() })
+          const infos = await ollamaModelInfos()
+          conn.send({
+            t: 'ollama-models',
+            models: infos.map((m) => m.name),
+            infos: infos.map((m) => ({ name: m.name, paramSize: m.paramSize, family: m.family }))
+          })
         } catch {
           conn.send({ t: 'ollama-models', models: [] })
         }

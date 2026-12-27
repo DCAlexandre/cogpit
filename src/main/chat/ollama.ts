@@ -13,6 +13,7 @@ import { BrowserWindow, type WebContents } from 'electron'
 import { getSettings } from '../lib/meta'
 import { buildProfileSystem } from '../lib/projectProfile'
 import { notifyTurnDone } from '../lib/notify'
+import type { OllamaModelInfo } from '../../shared/types'
 import { createOllamaSession, readOllamaStore, writeOllamaStore, type OllamaStore } from '../adapters/ollama'
 import { logger } from '../lib/logger'
 
@@ -31,12 +32,27 @@ async function endpoint(): Promise<string> {
   return (s.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, '')
 }
 
-/** Model names served by the endpoint (`/api/tags`). Throws when unreachable. */
-export async function ollamaModels(): Promise<string[]> {
+/** Models served by the endpoint (`/api/tags`), with the details the pickers
+ *  need to describe them (parameter size, family). Throws when unreachable. */
+export async function ollamaModelInfos(): Promise<OllamaModelInfo[]> {
   const res = await fetch(`${await endpoint()}/api/tags`, { signal: AbortSignal.timeout(5000) })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const data = (await res.json()) as { models?: { name?: string }[] }
-  return (data.models ?? []).map((m) => m.name).filter((n): n is string => !!n)
+  const data = (await res.json()) as {
+    models?: { name?: string; size?: number; details?: { parameter_size?: string; family?: string } }[]
+  }
+  return (data.models ?? [])
+    .filter((m): m is { name: string; size?: number; details?: { parameter_size?: string; family?: string } } => !!m.name)
+    .map((m) => ({
+      name: m.name,
+      sizeBytes: typeof m.size === 'number' ? m.size : 0,
+      paramSize: m.details?.parameter_size ?? null,
+      family: m.details?.family ?? null
+    }))
+}
+
+/** Model names only (bridge compatibility with older phones). */
+export async function ollamaModels(): Promise<string[]> {
+  return (await ollamaModelInfos()).map((m) => m.name)
 }
 
 /** Create an empty managed conversation (the UI then opens its chat tab). */

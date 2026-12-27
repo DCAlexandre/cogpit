@@ -4,6 +4,7 @@ import type { ConnectorInfo, ProjectProfile, ProjectSummary } from '@shared/type
 import { Modal } from './ui/modal'
 import { Input } from './ui/input'
 import { Button } from './ui/button'
+import { Select } from './ui/select'
 import { connectorMeta } from '@/lib/connectors'
 import { useT } from '@/lib/i18n'
 
@@ -142,18 +143,16 @@ export function ProjectProfileModal({ project, connectors, onClose }: Props): JS
 
       <div className="hud-label mb-1">{t('profile.defaults')}</div>
       <div className="flex items-center gap-2">
-        <select
+        <Select
           value={profile.defaultConnector ?? ''}
-          onChange={(e) => setProfile((p) => ({ ...p, defaultConnector: e.target.value || null }))}
-          className="h-8 rounded-md border border-input bg-transparent px-2 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <option value="">{t('profile.defaultNone')}</option>
-          {connectors.map((c) => (
-            <option key={c.id} value={c.id}>
-              {connectorMeta(c.id).label}
-            </option>
-          ))}
-        </select>
+          onChange={(v) => setProfile((p) => ({ ...p, defaultConnector: v || null }))}
+          ariaLabel={t('profile.defaults')}
+          className="h-8 min-w-[220px]"
+          options={[
+            { value: '', label: t('profile.defaultNone') },
+            ...connectors.map((c) => ({ value: c.id, label: connectorMeta(c.id).label }))
+          ]}
+        />
         {profile.defaultConnector === 'ollama' && (
           <Input
             value={profile.defaultModel ?? ''}

@@ -28,7 +28,7 @@ import { openExternalTerminal } from './lib/terminal'
 import { createPty, writePty, resizePty, killPty, killAllPty, ptyStatus } from './lib/pty'
 import { sessionStateSettingsPath } from './lib/sessionState'
 import { chatAvailable, chatSend, chatPermission, chatInterrupt } from './chat/desktop'
-import { ollamaModels, ollamaNewChat, ollamaSend, ollamaInterrupt } from './chat/ollama'
+import { ollamaModelInfos, ollamaNewChat, ollamaSend, ollamaInterrupt } from './chat/ollama'
 import { detectIde, openInIde } from './lib/ide'
 import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity, generateWireguard, saveWireguardPcConfig } from './mobile'
 import type { WgOptions } from './mobile/wireguard'
@@ -208,7 +208,7 @@ export function registerIpc(): void {
   })
 
   // Managed local-model connector (Ollama).
-  handle('ollama:models', () => ollamaModels())
+  handle('ollama:models', () => ollamaModelInfos())
   handle('ollama:new', async (e, args: { cwd: string; model: string }) => {
     const res = await ollamaNewChat(args.cwd, args.model)
     // The scan has a brand-new file to pick up — refresh the session list.

@@ -1,5 +1,6 @@
-import { Plus, Settings, ChevronDown } from 'lucide-react'
+import { Plus, Settings } from 'lucide-react'
 import { Button } from './ui/button'
+import { Select } from './ui/select'
 import { WindowControls } from './WindowControls'
 import { useT } from '@/lib/i18n'
 
@@ -41,21 +42,19 @@ export function TopBar(props: Props): JSX.Element {
       </label>
 
       {/* Sort */}
-      <div className="relative">
-        <select
-          value={props.sort}
-          onChange={(e) => props.onSort(e.target.value as SortKey)}
-          aria-label={t('topbar.sortAria')}
-          className="h-9 appearance-none rounded-md border border-input bg-input/60 pl-3 pr-8 font-mono text-[11px] uppercase tracking-wider text-foreground transition-colors hover:border-primary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <option value="updated">{t('topbar.sortUpdated')}</option>
-          <option value="created">{t('topbar.sortCreated')}</option>
-          <option value="title">{t('topbar.sortTitle')}</option>
-          <option value="size">{t('topbar.sortSize')}</option>
-          <option value="messages">{t('topbar.sortMessages')}</option>
-        </select>
-        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-      </div>
+      <Select
+        value={props.sort}
+        onChange={(v) => props.onSort(v as SortKey)}
+        ariaLabel={t('topbar.sortAria')}
+        className="font-mono text-[11px] uppercase tracking-wider"
+        options={[
+          { value: 'updated', label: t('topbar.sortUpdated') },
+          { value: 'created', label: t('topbar.sortCreated') },
+          { value: 'title', label: t('topbar.sortTitle') },
+          { value: 'size', label: t('topbar.sortSize') },
+          { value: 'messages', label: t('topbar.sortMessages') }
+        ]}
+      />
 
       <Button size="sm" className="gap-1.5 uppercase tracking-wider" onClick={props.onNewSession}>
         <Plus className="h-4 w-4" /> {t('topbar.newSession')}

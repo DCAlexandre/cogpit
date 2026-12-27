@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, memo } from 'react'
 import { Play, Trash2, Star, Pin, GitBranch, MessageSquare, Bot, EyeOff } from 'lucide-react'
 import type { SessionSummary } from '@shared/types'
 import { Button } from './ui/button'
@@ -21,7 +21,9 @@ interface Props {
   onContextMenu: (s: SessionSummary, x: number, y: number) => void
 }
 
-export function SessionList({
+// memo(): hundreds of rows — unrelated App state changes (opening a context
+// menu, a modal…) must not re-render the whole list. Keep its props stable.
+export const SessionList = memo(function SessionList({
   sessions,
   groupBy,
   selectedId,
@@ -118,7 +120,7 @@ export function SessionList({
       ))}
     </div>
   )
-}
+})
 
 function Row({
   s,

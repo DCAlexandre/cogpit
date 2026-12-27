@@ -3,9 +3,10 @@
  *  Picking Ollama adds a second step: choose the MODEL for this conversation
  *  (listed live from the endpoint, defaulting to the Settings model). */
 import { useEffect, useState } from 'react'
-import type { ConnectorInfo } from '@shared/types'
+import type { ConnectorInfo, OllamaModelInfo } from '@shared/types'
 import { Modal } from './ui/modal'
 import { connectorMeta } from '@/lib/connectors'
+import { ollamaHint } from '@/lib/ollamaHint'
 import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -23,7 +24,7 @@ interface Props {
 export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultModel, onPick }: Props): JSX.Element {
   const t = useT()
   const [step, setStep] = useState<'connector' | 'model'>('connector')
-  const [models, setModels] = useState<string[] | null>(null)
+  const [models, setModels] = useState<OllamaModelInfo[] | null>(null)
 
   // Fresh dialog on every open.
   useEffect(() => {
@@ -53,7 +54,14 @@ export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultMode
 
   // Default first: the pre-configured model leads the list, and stays usable
   // even when the endpoint is down (free-typed names in Settings).
-  const modelList = models === null ? null : [...new Set([defaultModel, ...models].filter(Boolean))]
+  const modelList =
+    models === null
+      ? null
+      : (() => {
+          const byName = new Map(models.map((m) => [m.name, m]))
+          const names = [...new Set([defaultModel, ...models.map((m) => m.name)].filter(Boolean))]
+          return names.map((n) => byName.get(n) ?? { name: n, sizeBytes: 0, paramSize: null, family: null })
+        })()
 
   return (
     <Modal
@@ -92,15 +100,16 @@ export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultMode
           )}
           {modelList?.map((m) => (
             <button
-              key={m}
-              data-testid={`pick-model-${m}`}
-              onClick={() => pickModel(m)}
+              key={m.name}
+              data-testid={`pick-model-${m.name}`}
+              onClick={() => pickModel(m.name)}
               className={cn(
-                'flex w-full items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-left font-mono text-sm transition-colors hover:border-primary/50 hover:bg-primary/[0.06]',
-                m === defaultModel && 'border-primary/40 text-primary'
+                'flex w-full flex-col rounded-md border border-border/60 px-3 py-2 text-left transition-colors hover:border-primary/50 hover:bg-primary/[0.06]',
+                m.name === defaultModel && 'border-primary/40'
               )}
             >
-              {m}
+              <span className={cn('truncate font-mono text-sm', m.name === defaultModel && 'text-primary')}>{m.name}</span>
+              <span className="truncate text-[11px] text-muted-foreground">{ollamaHint(t, m)}</span>
             </button>
           ))}
           {modelList !== null && modelList.length === 0 && (

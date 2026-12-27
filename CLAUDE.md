@@ -4,12 +4,19 @@ Guidance for Claude Code when working in this repo.
 
 ## What this is
 
-**Cogpit** is a standalone, open-source (MIT) Electron desktop app that manages
-**Claude Code CLI sessions**: it reads `~/.claude/projects/*/*.jsonl`, lists every
-conversation, and lets you resume, preview, rename, trash or delete them. It is its own
-repo (GitHub `DCAlexandre/cogpit`), unrelated to any other project. The app UI is
+**Cogpit** is a standalone, open-source (MIT) Electron desktop app — a **cockpit for
+coding agents**, no longer Claude-only. It scans the native stores of several CLIs
+(**Claude Code** `~/.claude/projects/`, **Codex** `~/.codex/sessions/`,
+**Gemini/Antigravity** brain transcripts) and OWNS managed conversations for local
+**Ollama** models; every conversation is listed, searched (full-text, main-process
+index), previewed, resumed/driven and **costed**. Per-project **AI profiles**
+(universal instructions + context) reach every engine; an E2E-encrypted **mobile
+companion** (Capacitor, `/mobile`) browses and drives sessions from a phone. It is its
+own repo (GitHub `DCAlexandre/cogpit`), unrelated to any other project. The app UI is
 **bilingual (English/French)** — it follows the device language and can be overridden in
-Settings; docs and code comments are in English. Keep it approachable for open-source users.
+Settings; docs and code comments are in English. Keep it approachable for open-source
+users, and keep ALL user-facing wording engine-generic (the assistant is "Claude" only
+in a claude-code conversation — never hardcode it elsewhere).
 
 ## Commands
 
@@ -127,6 +134,12 @@ change must never kill those sessions out from under them.
   close/min/max buttons and the title bar is the drag region (`-webkit-app-region`).
 - **Accessibility is a floor, not a nice-to-have:** visible `:focus-visible` rings, never
   color-only status, `prefers-reduced-motion` disables scanlines/animations. Keep it.
+- **NEVER use native form controls (`<select>`, `<option>`, OS dialogs for pickers).**
+  The native popup list is OS-rendered and ignores the palette entirely — on Windows
+  dark themes it comes out white-on-white (shipped bug, fixed once). Use the themed
+  primitives: `ui/select.tsx` on desktop, the button-popup pattern on mobile. Any new
+  UI that opens an overlay/popup must be checked against every palette before shipping
+  — run the `design-qa` agent (`.claude/agents/design-qa.md`) on visual changes.
 - UI primitives (`components/ui/`) are hand-rolled shadcn-style (cva + tailwind-merge),
   no Radix dependency.
 - Prefer small, focused components; keep orchestration in `App.tsx`.

@@ -5,6 +5,7 @@
  * managed-Ollama chat round-trip streams from the mock endpoint.
  */
 import { join } from 'path'
+import { readFileSync } from 'fs'
 import type { Server } from 'http'
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import {
@@ -22,12 +23,14 @@ const ROOT = join(__dirname, '..')
 let app: ElectronApplication
 let page: Page
 let mock: { url: string; server: Server }
+let projectDir: string
 
 test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
   mock = await startMockOllama()
   const fx = buildFixtureHome(mock.url)
+  projectDir = fx.projectDir
   app = await electron.launch({
     args: ['.'],
     cwd: ROOT,
@@ -138,8 +141,35 @@ test('new conversation asks which connector when several can launch', async () =
   // fresh tab appended after the previous test's one, hence .last().
   await page.getByTestId('pick-ollama').click()
   await expect(page.getByTestId('pick-model-mock-model')).toBeVisible()
+  // The model row carries a human hint derived from /api/tags details (7.6B → balanced).
+  await expect(page.getByTestId('pick-model-mock-model')).toContainText('7.6B')
+  await expect(page.getByTestId('pick-model-mock-model')).toContainText('Balanced')
   await page.getByTestId('pick-model-mock-model').click()
   await expect(page.getByPlaceholder('Message…').last()).toBeVisible()
+})
+
+test('project AI profile materializes managed blocks (and no native selects anywhere)', async () => {
+  // Native <select> popups are OS-rendered and ignore the palette — banned.
+  expect(await page.locator('select').count()).toBe(0)
+
+  await page.getByRole('button', { name: /fixture-proj/ }).first().click({ button: 'right' })
+  await page.getByText('Project AI profile…').click()
+  await page.getByPlaceholder(/pnpm typecheck/).fill('Always answer in French.')
+  // The engine dropdown is the themed listbox, with keyboard + ARIA semantics.
+  // (Its accessible name is the aria-label, not the visible value.)
+  await page.getByRole('button', { name: 'Preferred engine for new conversations' }).click()
+  await expect(page.getByRole('listbox')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('listbox')).toBeHidden()
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText(/generated: AGENTS.md/)).toBeVisible()
+  const agents = readFileSync(join(projectDir, 'AGENTS.md'), 'utf8')
+  const claude = readFileSync(join(projectDir, 'CLAUDE.md'), 'utf8')
+  expect(agents).toContain('Always answer in French.')
+  expect(agents).toContain('cogpit:begin')
+  expect(claude).toContain('Always answer in French.')
+  await page.keyboard.press('Escape')
 })
 
 test('connector filter narrows the session list', async () => {

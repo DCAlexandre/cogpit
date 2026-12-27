@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Layers, Star, Bot, Eye, ChevronRight, Folder, FolderGit2, SlidersHorizontal } from 'lucide-react'
 import type { ConnectorInfo, ProjectSummary } from '@shared/types'
 import { cn } from '@/lib/utils'
@@ -95,7 +95,9 @@ function buildTree(projects: ProjectSummary[], counts: Map<string, number>, othe
   return root.children
 }
 
-export function Sidebar({
+// memo(): the project tree is big — unrelated App state changes (context menu,
+// modals…) must not re-render it. Keep its props referentially stable.
+export const Sidebar = memo(function Sidebar({
   projects,
   counts,
   totalSessions,
@@ -231,7 +233,7 @@ export function Sidebar({
 
     </nav>
   )
-}
+})
 
 function TreeRow({
   node,
