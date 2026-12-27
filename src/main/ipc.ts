@@ -1,7 +1,7 @@
 import { ipcMain, shell, app, dialog, clipboard, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { access } from 'fs/promises'
 import { homedir } from 'os'
-import { isAbsolute, join } from 'path'
+import { isAbsolute, join, relative } from 'path'
 import {
   adapterForPath,
   CONNECTORS,
@@ -22,6 +22,7 @@ import {
   emptyTrash
 } from './lib/trash'
 import { setCustom, setProjectHidden, getSettings, setSettings, getTerminals, setTerminals, type SessionCustom, type Settings, type TerminalState } from './lib/meta'
+import { getProfile, setProfile, type ProjectProfile } from './lib/projectProfile'
 import { refreshTrayMenu } from './lib/tray'
 import { openExternalTerminal } from './lib/terminal'
 import { createPty, writePty, resizePty, killPty, killAllPty, ptyStatus } from './lib/pty'
@@ -308,6 +309,26 @@ export function registerIpc(): void {
     })
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0]
   })
+
+  // Context-file picker for the project AI profile: returns paths RELATIVE to
+  // the project folder when inside it (portable), absolute otherwise.
+  handle('dialog:pickFiles', async (_e, baseDir: string) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? undefined
+    const res = await dialog.showOpenDialog(win!, {
+      properties: ['openFile', 'multiSelections'],
+      defaultPath: baseDir,
+      title: 'Choose default context files'
+    })
+    if (res.canceled) return []
+    return res.filePaths.map((p) => {
+      const rel = relative(baseDir, p)
+      return rel.startsWith('..') || isAbsolute(rel) ? p : rel.replace(/\\/g, '/')
+    })
+  })
+
+  // Project AI profile (universal instructions + default context per folder).
+  handle('profile:get', (_e, cwd: string) => getProfile(cwd))
+  handle('profile:set', (_e, cwd: string, profile: ProjectProfile) => setProfile(cwd, profile))
 
   // Fire-and-forget logging from the renderer.
   ipcMain.on('log:renderer', (_e, level: string, scope: string, msg: string, data?: unknown) => {

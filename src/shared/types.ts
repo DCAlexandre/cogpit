@@ -95,6 +95,23 @@ export interface ProjectSummary {
   totalTokens: number
 }
 
+/** Universal project AI profile ("dossier universel"): instructions + default
+ *  context applied to every engine — materialized as AGENTS.md/CLAUDE.md/
+ *  GEMINI.md managed blocks for the CLIs, injected as a system message for the
+ *  managed Ollama engine. Stored in userData, never in the repo. */
+export interface ProjectProfile {
+  instructions: string
+  /** Project-relative paths joined as default context. */
+  contextFiles: string[]
+  /** Which instruction files to materialize in the project folder. */
+  targets: { agents: boolean; claude: boolean; gemini: boolean }
+  /** Preferred connector for new conversations (null = ask every time). */
+  defaultConnector: string | null
+  /** Preferred Ollama model when the connector is 'ollama'. */
+  defaultModel: string | null
+  updatedAt: string
+}
+
 export interface Stats {
   totalSessions: number
   totalAgents: number
@@ -357,6 +374,12 @@ export interface CogpitApi {
   resolvePath(cwd: string | null, candidate: string): Promise<string | null>
   openInIde(cwd: string): Promise<boolean>
   pickFolder(): Promise<string | null>
+  /** Multi-file picker for profile context files, relative to `baseDir` when inside it. */
+  pickFiles(baseDir: string): Promise<string[]>
+  profile: {
+    get(cwd: string): Promise<ProjectProfile | null>
+    set(cwd: string, profile: ProjectProfile): Promise<{ written: string[]; removed: string[] }>
+  }
   clipboard: {
     read(): Promise<string>
     write(text: string): Promise<void>
