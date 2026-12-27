@@ -6,16 +6,17 @@
  * updates. LAN-only by design; the payload is E2E encrypted regardless.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http'
+import { BrowserWindow } from 'electron'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { readFile } from 'fs/promises'
 import { watchFile, unwatchFile } from 'fs'
 import { join, normalize, resolve, extname } from 'path'
 import { responder, type SecureChannel } from '../../shared/mobile/crypto'
 import type { Attachment, ChatMode, ClientMsg, ServerMsg } from '../../shared/mobile/messages'
-import { scanAll } from '../lib/sessions'
+import { contentSearch, scanAll } from '../lib/sessions'
 import { claudeCodeAdapter } from '../adapters/claudeCode'
 import { adapterForPath, enabledConnectors, isKnownSessionPath, readTranscriptFor } from '../adapters'
-import { getSettings } from '../lib/meta'
+import { getSettings, setCustom, type SessionCustom } from '../lib/meta'
 import { ollamaModels, ollamaNewChat, ollamaRun, ollamaInterrupt } from '../chat/ollama'
 import { liveDockSessions } from './dockState'
 import { logger } from '../lib/logger'
@@ -248,6 +249,24 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
         return
       case 'unsubscribe':
         unsubscribe(conn)
+        return
+      case 'session-update': {
+        // Same semantics as the desktop context menu: customisations live in
+        // userData (never in the transcript). Clamp what the phone may touch.
+        const patch: SessionCustom = {}
+        if ('title' in msg.patch) patch.customTitle = (msg.patch.title ?? '').trim().slice(0, 200) || null
+        if (typeof msg.patch.pinned === 'boolean') patch.pinned = msg.patch.pinned
+        if (typeof msg.patch.favorite === 'boolean') patch.favorite = msg.patch.favorite
+        await setCustom(msg.id, patch)
+        // Every surface refreshes: phones re-scan, the desktop re-lists.
+        for (const c of conns) c.send({ t: 'sessions-changed' })
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (!w.webContents.isDestroyed()) w.webContents.send('sessions:changed')
+        }
+        return
+      }
+      case 'search':
+        conn.send({ t: 'search', query: msg.query, ids: contentSearch(msg.query) })
         return
       case 'send': {
         // NEW managed conversation from the phone: create the store session,

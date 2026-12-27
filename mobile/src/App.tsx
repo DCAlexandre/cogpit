@@ -10,6 +10,8 @@ import { Markdown } from './lib/markdown'
 import { startDictation, voiceSupported, type Dictation } from './lib/speech'
 import { notifyIfBackground } from './lib/notify'
 import { capturePhoto } from './lib/camera'
+import { biometricAvailable, biometricAuthenticate } from './lib/biometric'
+import { onShareIntent, finishShareIntent, type SharedPayload } from './lib/share'
 import {
   listDevices,
   lastDevice,
@@ -112,6 +114,13 @@ function visibleSessions(scan: ScanPayload): SessionSummary[] {
     .sort(compareRecent)
 }
 
+/** Can this conversation be DRIVEN from the phone? Managed Ollama chats always;
+ *  Claude sessions need the interaction engine; gemini/codex stay view-only. */
+function drivableSession(s: SessionSummary, interactive: boolean): boolean {
+  const c = s.connectorId ?? 'claude-code'
+  return c === 'ollama' || (interactive && c === 'claude-code' && !s.isAgent && s.resumable !== false)
+}
+
 /** Group conversations by project (like the desktop tree, flattened). Pinned
  *  conversations float to the top of each project, then most-recent-first. */
 function buildGroups(scan: ScanPayload): Group[] {
@@ -177,6 +186,18 @@ export function App(): JSX.Element {
   // Session ids currently open in the desktop dock (pushed by the bridge).
   const [liveIds, setLiveIds] = useState<Set<string>>(new Set())
   const [attempt, setAttempt] = useState(0)
+  // Long-press actions on a session row (rename / pin / favorite).
+  const [actionsFor, setActionsFor] = useState<SessionSummary | null>(null)
+  const [renameFor, setRenameFor] = useState<SessionSummary | null>(null)
+  // Last full-text answer from the PC (`search` round-trip), echoed query included.
+  const [searchHits, setSearchHits] = useState<{ query: string; ids: string[] } | null>(null)
+  // Content shared from another Android app (share target), until routed.
+  const [shared, setShared] = useState<SharedPayload | null>(null)
+  // Payload to preload into the NEXT opened chat composer (cleared on close).
+  const [prefill, setPrefill] = useState<SharedPayload | null>(null)
+  // Biometric app lock: opt-in setting; start locked when enabled.
+  const [locked, setLocked] = useState<boolean>(() => isNative() && loadSettings().biometricLock)
+  const [bioAvail, setBioAvail] = useState(false)
 
   const connRef = useRef<Connection | null>(null)
   const selectedRef = useRef<SessionSummary | null>(null)
@@ -193,10 +214,14 @@ export function App(): JSX.Element {
   // Mirrors `settings` for the message handler (the WS closure would be stale).
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+  // Mirrors `locked` + "biometric prompt in flight" for native listeners.
+  const lockedRef = useRef(locked)
+  lockedRef.current = locked
+  const promptingRef = useRef(false)
 
   const refreshDevices = (): void => setDevices(listDevices())
 
-  const changeSettings = (patch: Partial<MobileSettings>): void => {
+  const applySettings = (patch: Partial<MobileSettings>): void => {
     setSettings((cur) => {
       const next = { ...cur, ...patch }
       saveSettings(next)
@@ -206,6 +231,29 @@ export function App(): JSX.Element {
       if (patch.language && patch.language !== cur.language) setTimeout(() => location.reload(), 150)
       return next
     })
+  }
+  const changeSettings = (patch: Partial<MobileSettings>): void => {
+    // Enabling the biometric lock requires passing a biometric check first, so
+    // nobody can lock themselves out on a device without working biometrics.
+    if (patch.biometricLock === true) {
+      void (async () => {
+        if (!(await biometricAvailable())) return
+        promptingRef.current = true
+        const ok = await biometricAuthenticate(t('lock.reason'))
+        promptingRef.current = false
+        if (ok) applySettings(patch)
+      })()
+      return
+    }
+    applySettings(patch)
+  }
+
+  const tryUnlock = async (): Promise<void> => {
+    if (promptingRef.current) return
+    promptingRef.current = true
+    const ok = await biometricAuthenticate(t('lock.reason'))
+    promptingRef.current = false
+    if (ok) setLocked(false)
   }
 
   useEffect(() => {
@@ -294,6 +342,9 @@ export function App(): JSX.Element {
         case 'ollama-models':
           setOllamaModels(msg.models)
           break
+        case 'search':
+          setSearchHits({ query: msg.query, ids: msg.ids })
+          break
         case 'started': {
           // Our freshly-created conversation got its identity: bind the open
           // chat to it and follow its live tail from now on.
@@ -375,7 +426,21 @@ export function App(): JSX.Element {
     setMessages([])
     setActivities([])
     setControl(null)
+    setPrefill(null)
     pendingUserRef.current = []
+  }
+  /** Rename / pin / favorite: persisted on the PC (userData), optimistic here —
+   *  the PC's 'sessions-changed' re-syncs the real list right after. */
+  const updateSession = (s: SessionSummary, patch: { title?: string | null; pinned?: boolean; favorite?: boolean }): void => {
+    connRef.current?.send({ t: 'session-update', id: s.id, patch })
+    const apply = (x: SessionSummary): SessionSummary => ({
+      ...x,
+      ...(patch.title !== undefined ? { displayTitle: patch.title || x.title || x.id } : {}),
+      ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+      ...(patch.favorite !== undefined ? { favorite: patch.favorite } : {})
+    })
+    setScan((cur) => (cur ? { ...cur, sessions: cur.sessions.map((x) => (x.id === s.id ? apply(x) : x)) } : cur))
+    setSelected((cur) => (cur && cur.id === s.id ? apply(cur) : cur))
   }
   const sendText = (text: string, attachments?: Attachment[]): void => {
     const s = selectedRef.current
@@ -444,6 +509,20 @@ export function App(): JSX.Element {
   // One "navigate(-1)" step. Returns false at the root so the OS can leave the app.
   // Overlays (drawer, sheets, full-screen pages) close before any navigation.
   const goBack = (): boolean => {
+    if (locked) return false // locked screen: back minimizes the app
+    if (renameFor) {
+      setRenameFor(null)
+      return true
+    }
+    if (actionsFor) {
+      setActionsFor(null)
+      return true
+    }
+    if (shared) {
+      setShared(null)
+      void finishShareIntent()
+      return true
+    }
     if (drawerOpen) {
       setDrawerOpen(false)
       return true
@@ -525,6 +604,53 @@ export function App(): JSX.Element {
     })()
   }, [])
 
+  // Android share target: content shared from another app lands here, then the
+  // user routes it to a conversation (SharePickSheet).
+  useEffect(() => onShareIntent((p) => setShared(p)), [])
+
+  // Biometric lock: probe availability once (drives the Settings toggle), and
+  // prompt right away when starting locked. If biometrics vanished since the
+  // setting was enabled, fail OPEN — the lock is a convenience shield, the data
+  // lives on the PC behind the paired E2E channel anyway.
+  useEffect(() => {
+    void biometricAvailable().then(setBioAvail)
+    if (!lockedRef.current) return
+    void (async () => {
+      if (!(await biometricAvailable())) {
+        setLocked(false)
+        return
+      }
+      void tryUnlock()
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Re-lock when the app leaves the foreground (ignoring the blur caused by the
+  // biometric prompt itself), re-prompt when it comes back.
+  useEffect(() => {
+    if (!isNative()) return
+    let cleanup = (): void => {}
+    void (async () => {
+      try {
+        const { App: CapApp } = await import('@capacitor/app')
+        const handle = await CapApp.addListener('appStateChange', ({ isActive }) => {
+          if (promptingRef.current) return
+          if (!isActive && settingsRef.current.biometricLock) setLocked(true)
+          else if (isActive && lockedRef.current) void tryUnlock()
+        })
+        cleanup = (): void => void handle.remove()
+      } catch {
+        /* web build */
+      }
+    })()
+    return () => cleanup()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  if (locked) {
+    return <LockScreen onUnlock={() => void tryUnlock()} />
+  }
+
   if (!target) {
     return (
       <div className="flex h-full flex-col">
@@ -534,6 +660,7 @@ export function App(): JSX.Element {
           open={showSettings}
           settings={settings}
           online={false}
+          bioAvailable={bioAvail}
           onChange={changeSettings}
           onDevices={() => setShowSettings(false)}
           onClose={() => setShowSettings(false)}
@@ -561,7 +688,7 @@ export function App(): JSX.Element {
         online={state === 'ready'}
         title={title}
         onBack={selected || group ? goBack : undefined}
-        onMenu={() => setDrawerOpen(true)}
+        onMenu={!selected && !group ? () => setDrawerOpen(true) : undefined}
       />
       <Drawer
         open={drawerOpen}
@@ -607,6 +734,7 @@ export function App(): JSX.Element {
         deviceName={deviceName}
         host={hostOf(target.wsUrl)}
         online={state === 'ready'}
+        bioAvailable={bioAvail}
         onChange={changeSettings}
         onDevices={() => {
           setShowSettings(false)
@@ -631,16 +759,26 @@ export function App(): JSX.Element {
           onModel={(m) => changeSettings({ model: m })}
           onSend={sendText}
           onPerm={answerPerm}
+          prefill={prefill}
         />
       ) : group ? (
         <SessionList
           group={group}
           onOpen={openSession}
           onNew={(g) => g.path && setNewChat({ step: 'engine', group: g })}
+          onActions={setActionsFor}
           liveIds={liveIds}
         />
       ) : (
-        <Home scan={scan} onOpenSession={openSession} onOpenProject={setSelectedProjectKey} liveIds={liveIds} />
+        <Home
+          scan={scan}
+          onOpenSession={openSession}
+          onOpenProject={setSelectedProjectKey}
+          onActions={setActionsFor}
+          onSearch={(q) => connRef.current?.send({ t: 'search', query: q })}
+          hits={searchHits}
+          liveIds={liveIds}
+        />
       )}
       {/* Classic AI-app affordance: "+" bottom-right starts a conversation. */}
       {browsing && (
@@ -671,6 +809,55 @@ export function App(): JSX.Element {
           openNewOllamaChat(g, model)
         }}
       />
+      <ActionsSheet
+        s={actionsFor}
+        onClose={() => setActionsFor(null)}
+        onRename={(s) => {
+          setActionsFor(null)
+          setRenameFor(s)
+        }}
+        onPin={(s) => {
+          setActionsFor(null)
+          updateSession(s, { pinned: !s.pinned })
+        }}
+        onFav={(s) => {
+          setActionsFor(null)
+          updateSession(s, { favorite: !s.favorite })
+        }}
+      />
+      <RenameModal
+        s={renameFor}
+        onClose={() => setRenameFor(null)}
+        onRename={(s, title) => {
+          setRenameFor(null)
+          updateSession(s, { title })
+        }}
+      />
+      {shared && scan && !selected && (
+        <SharePickSheet
+          payload={shared}
+          sessions={visibleSessions(scan)
+            .filter((s) => drivableSession(s, interactive))
+            // An attachment can only ride a Claude prompt (managed Ollama is text-only).
+            .filter((s) => !shared.attachment || (s.connectorId ?? 'claude-code') === 'claude-code')
+            .slice(0, 50)}
+          groups={groups}
+          onPick={(s) => {
+            setPrefill(shared)
+            setShared(null)
+            openSession(s)
+          }}
+          onNew={() => {
+            setPrefill(shared)
+            setShared(null)
+            setNewChat({ step: 'project' })
+          }}
+          onClose={() => {
+            setShared(null)
+            void finishShareIntent()
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -694,16 +881,18 @@ function Header({
       className="flex items-center gap-2 border-b px-3 py-3"
       style={{ borderColor: 'hsl(var(--border) / 0.5)', background: 'hsl(var(--panel))', paddingTop: 'max(12px, env(safe-area-inset-top))' }}
     >
+      {/* ONE leading affordance per screen (standard nav): back arrow on
+          sub-screens, hamburger on root screens — never both. */}
       {onBack && (
         <button onClick={onBack} aria-label={t('nav.back')} className="-ml-1 shrink-0 rounded px-1.5 text-2xl leading-none active:opacity-60" style={{ color: 'hsl(var(--primary))' }}>
           ‹
         </button>
       )}
-      {onMenu && (
+      {!onBack && onMenu && (
         <button
           onClick={onMenu}
           aria-label={t('drawer.open')}
-          className={`${onBack ? '' : '-ml-1 '}shrink-0 rounded p-1.5 active:opacity-60`}
+          className="-ml-1 shrink-0 rounded p-1.5 active:opacity-60"
           style={{ color: 'hsl(var(--primary))' }}
         >
           <MenuIcon />
@@ -905,11 +1094,18 @@ function Home({
   scan,
   onOpenSession,
   onOpenProject,
+  onActions,
+  onSearch,
+  hits,
   liveIds
 }: {
   scan: ScanPayload
   onOpenSession: (s: SessionSummary) => void
   onOpenProject: (key: string) => void
+  onActions?: (s: SessionSummary) => void
+  /** Ask the PC for a full-text pass over its content index (debounced). */
+  onSearch?: (q: string) => void
+  hits: { query: string; ids: string[] } | null
   liveIds: Set<string>
 }): JSX.Element {
   const [query, setQuery] = useState('')
@@ -917,20 +1113,36 @@ function Home({
   const nameByKey = new Map(groups.map((g) => [g.key, g.name]))
   const all = visibleSessions(scan)
   const live = all.filter((s) => liveIds.has(s.id))
-  const recents = all.slice(0, 10)
+  const favs = all.filter((s) => s.pinned || s.favorite).slice(0, 15)
+  const favIds = new Set(favs.map((s) => s.id))
+  const recents = all.filter((s) => !favIds.has(s.id)).slice(0, 10)
 
-  // Search replaces the sections with a flat result list (title, project name
-  // or first prompt — matches the fields shown on a row).
+  // Search replaces the sections with a flat result list: instant local matches
+  // (title, project, first prompt) + the PC's full-text hits once they land.
   const needle = query.trim().toLowerCase()
-  const results = needle
-    ? all
-        .filter((s) =>
-          [s.displayTitle, s.title, s.projectName, nameByKey.get(s.projectKey), s.firstPrompt].some((v) =>
-            (v ?? '').toLowerCase().includes(needle)
-          )
-        )
-        .slice(0, 50)
-    : null
+  useEffect(() => {
+    if (needle.length < 2 || !onSearch) return
+    const id = window.setTimeout(() => onSearch(needle), 300)
+    return () => window.clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needle])
+  let results: { s: SessionSummary; content?: boolean }[] | null = null
+  if (needle) {
+    const local = all.filter((s) =>
+      [s.displayTitle, s.title, s.projectName, nameByKey.get(s.projectKey), s.firstPrompt].some((v) =>
+        (v ?? '').toLowerCase().includes(needle)
+      )
+    )
+    const seen = new Set(local.map((s) => s.id))
+    const remote =
+      hits && hits.query === needle
+        ? (() => {
+            const idSet = new Set(hits.ids)
+            return all.filter((s) => idSet.has(s.id) && !seen.has(s.id))
+          })()
+        : []
+    results = [...local.map((s) => ({ s })), ...remote.map((s) => ({ s, content: true }))].slice(0, 50)
+  }
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -948,13 +1160,15 @@ function Home({
         <>
           <SectionLabel>{t('search.results')}</SectionLabel>
           {results.length === 0 && <Empty>{t('search.none')}</Empty>}
-          {results.map((s) => (
+          {results.map(({ s, content }) => (
             <SessionRow
               key={s.id}
               s={s}
               live={liveIds.has(s.id)}
               projectLabel={nameByKey.get(s.projectKey) ?? s.projectName}
+              chip={content ? t('search.inContent') : undefined}
               onOpen={onOpenSession}
+              onActions={onActions}
             />
           ))}
         </>
@@ -964,7 +1178,15 @@ function Home({
             <>
               <SectionLabel>{t('live.title')}</SectionLabel>
               {live.map((s) => (
-                <SessionRow key={s.id} s={s} live projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} />
+                <SessionRow key={s.id} s={s} live projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} onActions={onActions} />
+              ))}
+            </>
+          )}
+          {favs.length > 0 && (
+            <>
+              <SectionLabel>{t('fav.title')}</SectionLabel>
+              {favs.map((s) => (
+                <SessionRow key={s.id} s={s} live={liveIds.has(s.id)} projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} onActions={onActions} />
               ))}
             </>
           )}
@@ -972,7 +1194,7 @@ function Home({
             <>
               <SectionLabel>{t('recent.title')}</SectionLabel>
               {recents.map((s) => (
-                <SessionRow key={s.id} s={s} live={liveIds.has(s.id)} projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} />
+                <SessionRow key={s.id} s={s} live={liveIds.has(s.id)} projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onOpenSession} onActions={onActions} />
               ))}
             </>
           )}
@@ -1103,12 +1325,14 @@ function SessionList({
   group,
   onOpen,
   onNew,
+  onActions,
   liveIds
 }: {
   group: Group
   onOpen: (s: SessionSummary) => void
   /** Start a NEW conversation in this project (absent = interaction off). */
   onNew?: (group: Group) => void
+  onActions?: (s: SessionSummary) => void
   liveIds: Set<string>
 }): JSX.Element {
   const n = group.sessions.length
@@ -1130,7 +1354,7 @@ function SessionList({
       </SectionLabel>
       {n === 0 && <Empty>{t('list.empty')}</Empty>}
       {group.sessions.map((s) => (
-        <SessionRow key={s.id} s={s} live={liveIds.has(s.id)} onOpen={onOpen} />
+        <SessionRow key={s.id} s={s} live={liveIds.has(s.id)} onOpen={onOpen} onActions={onActions} />
       ))}
     </div>
   )
@@ -1140,16 +1364,28 @@ function SessionRow({
   s,
   projectLabel,
   live,
-  onOpen
+  chip,
+  onOpen,
+  onActions
 }: {
   s: SessionSummary
   projectLabel?: string
   live?: boolean
+  /** Extra context chip (e.g. "content" on a full-text search hit). */
+  chip?: string
   onOpen: (s: SessionSummary) => void
+  /** Long-press (Android) / right-click (web): rename, pin, favorite. */
+  onActions?: (s: SessionSummary) => void
 }): JSX.Element {
   return (
     <button
       onClick={() => onOpen(s)}
+      onContextMenu={(e) => {
+        if (onActions) {
+          e.preventDefault()
+          onActions(s)
+        }
+      }}
       className="flex w-full items-start gap-3 border-b px-4 py-3 text-left active:opacity-70"
       style={{ borderColor: 'hsl(var(--border) / 0.3)' }}
     >
@@ -1161,6 +1397,7 @@ function SessionRow({
           <div className="truncate text-sm font-medium">{s.displayTitle || s.title || s.id}</div>
           {/* Non-claude sessions carry their connector (claude = implicit default). */}
           {connectorShort(s.connectorId) && <span className="chip shrink-0">{connectorShort(s.connectorId)}</span>}
+          {chip && <span className="chip shrink-0">{chip}</span>}
         </div>
         <div className="mt-0.5 truncate text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
           {projectLabel ? (
@@ -1338,6 +1575,7 @@ function SettingsPage({
   deviceName,
   host,
   online,
+  bioAvailable,
   onChange,
   onDevices,
   onClose
@@ -1347,6 +1585,8 @@ function SettingsPage({
   deviceName?: string
   host?: string
   online: boolean
+  /** Device supports biometrics (drives the lock toggle). */
+  bioAvailable?: boolean
   onChange: (patch: Partial<MobileSettings>) => void
   onDevices: () => void
   onClose: () => void
@@ -1428,6 +1668,15 @@ function SettingsPage({
           onToggle={() => onChange({ notifyDone: !settings.notifyDone })}
         />
 
+        <SectionLabel>{t('settings.security')}</SectionLabel>
+        <ToggleRow
+          label={t('settings.bioLock')}
+          hint={bioAvailable ? t('settings.bioLockHint') : t('settings.bioUnavailable')}
+          on={settings.biometricLock}
+          disabled={!bioAvailable && !settings.biometricLock}
+          onToggle={() => onChange({ biometricLock: !settings.biometricLock })}
+        />
+
         <SectionLabel>{t('settings.connection')}</SectionLabel>
         <InfoRow label={t('settings.device')} value={deviceName ?? '—'} />
         <InfoRow label={t('settings.host')} value={host ?? '—'} />
@@ -1455,19 +1704,23 @@ function ToggleRow({
   label,
   hint,
   on,
+  disabled,
   onToggle
 }: {
   label: string
   hint?: string
   on: boolean
+  disabled?: boolean
   onToggle: () => void
 }): JSX.Element {
   return (
     <button
       role="switch"
       aria-checked={on}
+      disabled={disabled}
       onClick={onToggle}
       className="flex w-full items-center gap-3 px-4 py-3 text-left active:opacity-70"
+      style={disabled ? { opacity: 0.45 } : undefined}
     >
       <span className="min-w-0 flex-1">
         <span className="block text-sm" style={{ color: 'hsl(var(--fg))' }}>
@@ -1554,7 +1807,8 @@ function Chat({
   onMode,
   onModel,
   onSend,
-  onPerm
+  onPerm,
+  prefill
 }: {
   session: SessionSummary
   messages: TranscriptMessage[]
@@ -1569,15 +1823,13 @@ function Chat({
   onModel: (m: ModelChoice) => void
   onSend: (text: string, attachments?: Attachment[]) => void
   onPerm: (allow: boolean) => void
+  /** Preload the composer (Android share target). Read once at mount. */
+  prefill?: SharedPayload | null
 }): JSX.Element {
-  // Who can drive this conversation from the phone: claude sessions need the
-  // interaction engine (Agent SDK + claude binary on the PC); managed Ollama
-  // chats are always drivable; gemini/codex stay view-only.
   const connector = session.connectorId ?? 'claude-code'
-  const drivable =
-    connector === 'ollama' || (interactive && connector === 'claude-code' && !session.isAgent && session.resumable !== false)
-  const [draft, setDraft] = useState('')
-  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const drivable = drivableSession(session, interactive)
+  const [draft, setDraft] = useState(() => prefill?.text ?? '')
+  const [attachments, setAttachments] = useState<Attachment[]>(() => (prefill?.attachment ? [prefill.attachment] : []))
   const [attachErr, setAttachErr] = useState('')
   const [sending, setSending] = useState(false)
   const [listening, setListening] = useState(false)
@@ -2069,6 +2321,167 @@ function NewChatSheet({
   )
 }
 
+/** Bottom sheet opened by a long-press on a session row. */
+function ActionsSheet({
+  s,
+  onClose,
+  onRename,
+  onPin,
+  onFav
+}: {
+  s: SessionSummary | null
+  onClose: () => void
+  onRename: (s: SessionSummary) => void
+  onPin: (s: SessionSummary) => void
+  onFav: (s: SessionSummary) => void
+}): JSX.Element | null {
+  if (!s) return null
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col justify-end">
+      <div className="absolute inset-0" style={{ background: 'rgb(0 0 0 / 0.55)' }} onClick={onClose} />
+      <div
+        className="relative rounded-t-2xl border-t py-2"
+        style={{
+          background: 'hsl(var(--panel))',
+          borderColor: 'hsl(var(--border) / 0.5)',
+          paddingBottom: 'max(12px, env(safe-area-inset-bottom))'
+        }}
+      >
+        <div className="truncate px-4 pb-1 pt-2 text-sm font-medium" style={{ color: 'hsl(var(--primary))' }}>
+          {s.displayTitle || s.title || s.id}
+        </div>
+        <DrawerItem icon={<PencilIcon />} label={t('actions.rename')} onClick={() => onRename(s)} />
+        <DrawerItem icon={<PinIcon />} label={s.pinned ? t('actions.unpin') : t('actions.pin')} onClick={() => onPin(s)} />
+        <DrawerItem icon={<StarIcon />} label={s.favorite ? t('actions.unfav') : t('actions.fav')} onClick={() => onFav(s)} />
+      </div>
+    </div>
+  )
+}
+
+/** Rename dialog (Electron-style RenameModal, phone-sized). */
+function RenameModal({
+  s,
+  onClose,
+  onRename
+}: {
+  s: SessionSummary | null
+  onClose: () => void
+  onRename: (s: SessionSummary, title: string) => void
+}): JSX.Element | null {
+  const [value, setValue] = useState('')
+  useEffect(() => {
+    setValue(s ? s.displayTitle || s.title || '' : '')
+  }, [s])
+  if (!s) return null
+  const submit = (): void => onRename(s, value.trim())
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6" style={{ background: 'rgb(0 0 0 / 0.55)' }} onClick={onClose}>
+      <div
+        className="w-full max-w-sm rounded-2xl border p-4"
+        style={{ background: 'hsl(var(--panel))', borderColor: 'hsl(var(--border))' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <b className="phosphor mb-3 block tracking-widest" style={{ color: 'hsl(var(--primary))' }}>
+          {t('rename.title')}
+        </b>
+        <input
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              submit()
+            }
+          }}
+          autoFocus
+          className="mb-3 w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+          style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--fg))' }}
+        />
+        <div className="flex gap-2">
+          <button onClick={onClose} className="flex-1 rounded-md border px-3 py-2 text-sm" style={{ borderColor: 'hsl(var(--border))', color: 'hsl(var(--muted))' }}>
+            {t('rename.cancel')}
+          </button>
+          <button onClick={submit} className="flex-1 rounded-md px-3 py-2 text-sm font-medium" style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}>
+            {t('rename.ok')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Share-target router: pick the conversation that receives the shared content. */
+function SharePickSheet({
+  payload,
+  sessions,
+  groups,
+  onPick,
+  onNew,
+  onClose
+}: {
+  payload: SharedPayload
+  sessions: SessionSummary[]
+  groups: Group[]
+  onPick: (s: SessionSummary) => void
+  onNew: () => void
+  onClose: () => void
+}): JSX.Element {
+  const nameByKey = new Map(groups.map((g) => [g.key, g.name]))
+  const preview = payload.text ? payload.text : `🖼 ${payload.attachment?.name ?? t('share.attachment')}`
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col" style={{ background: 'hsl(var(--bg))' }}>
+      <Header online title={t('share.title')} onBack={onClose} />
+      <div
+        className="mx-3 mt-3 truncate rounded-xl border px-3 py-2 text-xs"
+        style={{ borderColor: 'hsl(var(--primary) / 0.4)', background: 'hsl(var(--primary) / 0.08)', color: 'hsl(var(--fg))' }}
+      >
+        {preview}
+      </div>
+      <div className="px-4 pt-2 text-[11px]" style={{ color: 'hsl(var(--muted))' }}>
+        {t('share.hint')}
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        <div className="px-3 pt-3">
+          <button
+            onClick={onNew}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium active:opacity-70"
+            style={{ borderColor: 'hsl(var(--primary) / 0.5)', color: 'hsl(var(--primary))', background: 'hsl(var(--primary) / 0.08)' }}
+          >
+            <span aria-hidden>＋</span> {t('new.chat')}
+          </button>
+        </div>
+        <SectionLabel>{t('recent.title')}</SectionLabel>
+        {sessions.length === 0 && <Empty>{t('list.empty')}</Empty>}
+        {sessions.map((s) => (
+          <SessionRow key={s.id} s={s} projectLabel={nameByKey.get(s.projectKey) ?? s.projectName} onOpen={onPick} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Opt-in biometric gate, shown instead of the whole app while locked. */
+function LockScreen({ onUnlock }: { onUnlock: () => void }): JSX.Element {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-5 p-8 text-center">
+      <b className="phosphor text-lg tracking-widest" style={{ color: 'hsl(var(--primary))' }}>
+        COGPIT
+      </b>
+      <LockIcon />
+      <div className="text-sm" style={{ color: 'hsl(var(--muted))' }}>
+        {t('lock.title')}
+      </div>
+      <button
+        onClick={onUnlock}
+        className="rounded-md px-6 py-3 text-sm font-medium"
+        style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}
+      >
+        {t('lock.unlock')}
+      </button>
+    </div>
+  )
+}
+
 function SheetRow({ label, detail, onClick }: { label: string; detail?: string; onClick: () => void }): JSX.Element {
   return (
     <button
@@ -2103,6 +2516,34 @@ function PhoneIcon(): JSX.Element {
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x="7" y="2" width="10" height="20" rx="2" />
       <line x1="11" y1="18" x2="13" y2="18" />
+    </svg>
+  )
+}
+
+function PencilIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+    </svg>
+  )
+}
+
+function LockIcon(): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="36"
+      height="36"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ color: 'hsl(var(--primary))' }}
+    >
+      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
     </svg>
   )
 }

@@ -48,6 +48,11 @@ export type ClientMsg =
       connector?: string
     }
   | { t: 'ollama-models' }
+  // rename (null/'' clears the custom title) / pin / favorite — persisted on
+  // the PC in userData; the PC answers 'sessions-changed'.
+  | { t: 'session-update'; id: string; patch: { title?: string | null; pinned?: boolean; favorite?: boolean } }
+  // full-text search on the PC's content index (answers with matching ids)
+  | { t: 'search'; query: string }
   | { t: 'permission'; id: string; allow: boolean }
   | { t: 'interrupt' }
 
@@ -68,6 +73,7 @@ export type ServerMsg =
   | { t: 'event'; event: AgentEvent }
   | { t: 'started'; sessionId: string; file: string; cwd: string }
   | { t: 'ollama-models'; models: string[] }
+  | { t: 'search'; query: string; ids: string[] }
   | { t: 'activity'; file: string; step: ActivityStep }
   | { t: 'permission'; id: string; tool: string; input: unknown; title?: string; detail?: string }
   | { t: 'busy'; busy: boolean }

@@ -73,6 +73,14 @@ export type ClientMsg =
       connector?: string
     }
   | { t: 'ollama-models' }
+  // customise a session WITHOUT touching its transcript (persisted in the PC's
+  // userData, exactly like the desktop): rename (null/'' clears the custom
+  // title), pin, favorite. The PC replies 'sessions-changed' to every phone and
+  // refreshes the desktop list.
+  | { t: 'session-update'; id: string; patch: { title?: string | null; pinned?: boolean; favorite?: boolean } }
+  // full-text search over the PC's content index. Only matching session IDS
+  // travel back — the indexed text itself never leaves the main process.
+  | { t: 'search'; query: string }
   | { t: 'permission'; id: string; allow: boolean }
   | { t: 'interrupt' }
 
@@ -99,6 +107,9 @@ export type ServerMsg =
   | { t: 'started'; sessionId: string; file: string; cwd: string }
   // models served by the configured Ollama endpoint (empty when unreachable)
   | { t: 'ollama-models'; models: string[] }
+  // ids of sessions whose conversation text contains `query` (echoed so the
+  // phone can drop stale answers while typing)
+  | { t: 'search'; query: string; ids: string[] }
   // a live-activity step for the turn in flight on `file` (tool call / thinking)
   | { t: 'activity'; file: string; step: ActivityStep }
   // `title`/`detail` are human-readable prompt text from the SDK when available

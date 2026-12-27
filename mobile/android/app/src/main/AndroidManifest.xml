@@ -25,6 +25,23 @@
 
         </activity>
 
+        <!-- Share target ("Partager vers Cogpit"): the send-intent plugin's
+             activity receives ACTION_SEND and runs the web app so the user picks
+             a conversation. The class name must stay exactly this (plugin). -->
+        <activity
+            android:name="de.mindlib.sendIntent.SendIntentActivity"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:theme="@style/AppTheme.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
