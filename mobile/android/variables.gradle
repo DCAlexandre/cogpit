@@ -1,7 +1,18 @@
 ext {
     minSdkVersion = 22
-    compileSdkVersion = 34
+    // compileSdk 35 is required by CameraX 1.4 (16 KB-aligned libs below);
+    // targetSdk stays 34 — runtime behaviour unchanged.
+    compileSdkVersion = 35
     targetSdkVersion = 34
+    // 16 KB page-size alignment: the plugin's default versions ship misaligned
+    // native libs (libbarhopper_v3.so via ML Kit 17.2, CameraX 1.1's
+    // libimage_processing_util_jni.so) — Android 15+ warns on them. These
+    // overrides are read by @capacitor-mlkit/barcode-scanning's build.gradle.
+    androidxCameraCamera2Version = '1.4.2'
+    androidxCameraCoreVersion = '1.4.2'
+    androidxCameraLifecycleVersion = '1.4.2'
+    androidxCameraViewVersion = '1.4.2'
+    mlkitBarcodeScanningVersion = '17.3.0'
     androidxActivityVersion = '1.8.0'
     androidxAppCompatVersion = '1.6.1'
     androidxCoordinatorLayoutVersion = '1.2.0'

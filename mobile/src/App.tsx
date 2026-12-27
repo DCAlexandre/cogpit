@@ -72,6 +72,15 @@ function cleanText(text: string): string {
     .join('\n')
 }
 
+// Same belt for whole machine-to-machine turns (harness task notifications,
+// hook reminders, slash-command echoes, the SDK's no-op marker): the adapter
+// filters them PC-side since v0.3.1, this guards against an older desktop.
+const MACHINE_MSG_RE =
+  /^\s*(<(task-notification|system-reminder|command-name|command-message|command-args|command-contents|local-command-stdout|local-command-stderr)\b|\[Request interrupted|No response requested\.?\s*$)/i
+function isMachineMessage(m: TranscriptMessage): boolean {
+  return m.tools.length === 0 && MACHINE_MSG_RE.test(m.text)
+}
+
 // Keep attachments LAN-friendly; the bridge enforces the same cap defensively.
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 
@@ -218,6 +227,10 @@ export function App(): JSX.Element {
   const lockedRef = useRef(locked)
   lockedRef.current = locked
   const promptingRef = useRef(false)
+  // When the last biometric prompt ENDED: the prompt itself pauses the
+  // activity, so its dismissal fires appStateChange(isActive) — without a
+  // cooldown that event re-triggered a SECOND prompt right after the first.
+  const promptEndedAtRef = useRef(0)
 
   const refreshDevices = (): void => setDevices(listDevices())
 
@@ -241,6 +254,7 @@ export function App(): JSX.Element {
         promptingRef.current = true
         const ok = await biometricAuthenticate(t('lock.reason'))
         promptingRef.current = false
+        promptEndedAtRef.current = Date.now()
         if (ok) applySettings(patch)
       })()
       return
@@ -253,7 +267,11 @@ export function App(): JSX.Element {
     promptingRef.current = true
     const ok = await biometricAuthenticate(t('lock.reason'))
     promptingRef.current = false
+    promptEndedAtRef.current = Date.now()
     if (ok) {
+      // Update the ref SYNCHRONOUSLY: the prompt's own dismissal fires
+      // appStateChange(isActive) before React re-renders `locked` into the ref.
+      lockedRef.current = false
       setLocked(false)
       return
     }
@@ -645,8 +663,16 @@ export function App(): JSX.Element {
         const { App: CapApp } = await import('@capacitor/app')
         const handle = await CapApp.addListener('appStateChange', ({ isActive }) => {
           if (promptingRef.current) return
-          if (!isActive && settingsRef.current.biometricLock) setLocked(true)
-          else if (isActive && lockedRef.current) void tryUnlock()
+          // The biometric dialog pauses/resumes the activity around itself:
+          // ignore state flaps within 1.5 s of a prompt ending, otherwise its
+          // dismissal both re-locks and re-prompts (seen as a double prompt).
+          if (Date.now() - promptEndedAtRef.current < 1500) return
+          if (!isActive && settingsRef.current.biometricLock) {
+            lockedRef.current = true
+            setLocked(true)
+          } else if (isActive && lockedRef.current) {
+            void tryUnlock()
+          }
         })
         cleanup = (): void => void handle.remove()
       } catch {
@@ -2618,7 +2644,9 @@ function Timeline({
   activities: TurnActivity[]
   now: number
 }): JSX.Element {
-  const cleaned = messages.map((m) => ({ ...m, text: cleanText(m.text) }))
+  // Machine turns are EMPTIED (not filtered out) so indexes keep matching the
+  // activity anchors; empty bubbles are skipped by the render loop below.
+  const cleaned = messages.map((m) => (isMachineMessage(m) ? { ...m, text: '' } : { ...m, text: cleanText(m.text) }))
   const byAnchor = new Map<number, TurnActivity[]>()
   for (const a of activities) {
     const arr = byAnchor.get(a.anchor)

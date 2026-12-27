@@ -1,7 +1,7 @@
 {
   "name": "cogpit-mobile",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Cogpit companion mobile app (Capacitor).",
   "scripts": {
@@ -11,6 +11,7 @@
     "android": "ionic cap run android -l --external",
     "android:run": "pnpm build:web && cap sync android && cap run android",
     "android:build": "pnpm build:web && cap sync android && cd android && gradlew.bat assembleDebug",
+    "android:release": "pnpm build:web && cap sync android && cd android && gradlew.bat assembleRelease",
     "android:open": "cap open android",
     "ios": "ionic cap run ios -l --external",
     "ios:run": "pnpm build:web && cap sync ios && cap run ios",
