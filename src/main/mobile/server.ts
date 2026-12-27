@@ -252,7 +252,11 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
         return
       case 'session-update': {
         // Same semantics as the desktop context menu: customisations live in
-        // userData (never in the transcript). Clamp what the phone may touch.
+        // userData (never in the transcript). Clamp what the phone may touch —
+        // including the id, so junk keys can't pile up in meta.json.
+        // CONTRACT: the phone's `patch.title` becomes `customTitle` here; the
+        // next scan folds it into `displayTitle` (see mobile updateSession).
+        if (typeof msg.id !== 'string' || !msg.id || msg.id.length > 128) return
         const patch: SessionCustom = {}
         if ('title' in msg.patch) patch.customTitle = (msg.patch.title ?? '').trim().slice(0, 200) || null
         if (typeof msg.patch.pinned === 'boolean') patch.pinned = msg.patch.pinned
@@ -265,9 +269,14 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
         }
         return
       }
-      case 'search':
-        conn.send({ t: 'search', query: msg.query, ids: contentSearch(msg.query) })
+      case 'search': {
+        // contentSearch walks the whole in-memory index synchronously: enforce
+        // the client-side minimum length server-side too, and cap the query.
+        const q = typeof msg.query === 'string' ? msg.query : ''
+        const ids = q.trim().length >= 2 && q.length <= 256 ? contentSearch(q) : []
+        conn.send({ t: 'search', query: msg.query, ids })
         return
+      }
       case 'send': {
         // NEW managed conversation from the phone: create the store session,
         // hand its identity back ('started' → the phone subscribes), then run.
