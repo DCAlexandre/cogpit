@@ -11,7 +11,7 @@ import { startDictation, voiceSupported, type Dictation } from './lib/speech'
 import { notifyIfBackground } from './lib/notify'
 import { capturePhoto } from './lib/camera'
 import { biometricAvailable, biometricAuthenticate } from './lib/biometric'
-import { onShareIntent, finishShareIntent, type SharedPayload } from './lib/share'
+import { onShareIntent, finishShareIntent, shareFlowDone, type SharedPayload } from './lib/share'
 import {
   listDevices,
   lastDevice,
@@ -253,7 +253,14 @@ export function App(): JSX.Element {
     promptingRef.current = true
     const ok = await biometricAuthenticate(t('lock.reason'))
     promptingRef.current = false
-    if (ok) setLocked(false)
+    if (ok) {
+      setLocked(false)
+      return
+    }
+    // Honour the fail-open guarantee on every attempt, not just at mount: when
+    // the OS has lost/locked-out biometrics entirely, don't trap the user in a
+    // prompt-reject loop — open up (the data lives on the PC anyway).
+    if (!(await biometricAvailable())) setLocked(false)
   }
 
   useEffect(() => {
@@ -430,7 +437,10 @@ export function App(): JSX.Element {
     pendingUserRef.current = []
   }
   /** Rename / pin / favorite: persisted on the PC (userData), optimistic here —
-   *  the PC's 'sessions-changed' re-syncs the real list right after. */
+   *  the PC's 'sessions-changed' re-syncs the real list right after.
+   *  CONTRACT: `patch.title` maps to `customTitle` server-side (meta.setCustom),
+   *  which the next scan folds into `displayTitle` — the phone never sees
+   *  `customTitle` itself. Keep in sync with server.ts 'session-update'. */
   const updateSession = (s: SessionSummary, patch: { title?: string | null; pinned?: boolean; favorite?: boolean }): void => {
     connRef.current?.send({ t: 'session-update', id: s.id, patch })
     const apply = (x: SessionSummary): SessionSummary => ({
@@ -845,11 +855,13 @@ export function App(): JSX.Element {
           onPick={(s) => {
             setPrefill(shared)
             setShared(null)
+            shareFlowDone() // a later share (warm event) must fire again
             openSession(s)
           }}
           onNew={() => {
             setPrefill(shared)
             setShared(null)
+            shareFlowDone()
             setNewChat({ step: 'project' })
           }}
           onClose={() => {
