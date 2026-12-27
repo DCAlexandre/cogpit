@@ -125,7 +125,11 @@ async function main(): Promise<void> {
   ok(session.usage.inputTokens === 25623 - 22831, 'fresh input = input − cached')
   ok(session.usage.cacheReadTokens === 22831, 'cached input = cache reads')
   ok(session.usage.outputTokens === 249, 'output tokens')
-  ok(session.usage.costUsd === null, 'OpenAI models unpriced → null cost')
+  // astra is priced since the vendor-pricing pass: (2792*$8 + 22831*$0.40 + 249*$40)/1M
+  ok(
+    session.usage.costUsd !== null && Math.abs(session.usage.costUsd - 0.0414284) < 1e-6,
+    'astra priced → cost ≈ $0.0414'
+  )
   ok(session.usage.models.includes('gpt-6.3-astra'), 'model from turn_context')
 
   console.log('readTranscript — display-ready turns')

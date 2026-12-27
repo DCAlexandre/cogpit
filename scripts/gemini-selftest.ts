@@ -115,11 +115,16 @@ async function main(): Promise<void> {
   ok(session.resumable === false, 'Antigravity conversations are not resumable')
   ok(searchText.includes('mcp comete') && searchText.includes('stdio mcp server'), 'search covers prompt + prose')
 
-  console.log('usage — planner token counters, cost unpriced')
+  console.log('usage — planner token counters, vendor pricing')
   ok(session.usage.inputTokens === 13957, 'input tokens summed')
   ok(session.usage.outputTokens === 672, 'output tokens summed')
   ok(session.usage.cacheReadTokens === 17959, 'cache reads summed')
-  ok(session.usage.costUsd === null, 'gemini models unpriced → null cost (UI shows —)')
+  // helium is priced since the vendor-pricing pass:
+  // (13957*$1.50 + 672*$7.50 + 17959*$0.075)/1M — reads 0.05x, writes free
+  ok(
+    session.usage.costUsd !== null && Math.abs(session.usage.costUsd - 0.027322425) < 1e-6,
+    'helium priced → cost ≈ $0.0273'
+  )
   ok(session.usage.models.includes('gemini-helium-high'), 'model id retained')
 
   console.log('readTranscript — display-ready turns')
