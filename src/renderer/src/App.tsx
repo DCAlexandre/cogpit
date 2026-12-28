@@ -17,6 +17,7 @@ import { TerminalDock, type OpenTerminal } from './components/TerminalDock'
 import { BootSequence } from './components/BootSequence'
 import { RenameModal } from './components/RenameModal'
 import { ProjectProfileModal } from './components/ProjectProfileModal'
+import { RoutinesModal } from './components/RoutinesModal'
 import { ContextMenu, type MenuItem } from './components/ui/context-menu'
 import { Button } from './components/ui/button'
 
@@ -51,6 +52,7 @@ export default function App(): JSX.Element {
 
   const [showSettings, setShowSettings] = useState(false)
   const [showTrash, setShowTrash] = useState(false)
+  const [showRoutines, setShowRoutines] = useState(false)
   const [showNew, setShowNew] = useState(false)
   const [renaming, setRenaming] = useState<SessionSummary | null>(null)
   // Project whose universal AI profile is being edited, or null.
@@ -1062,8 +1064,13 @@ export default function App(): JSX.Element {
           setShowSettings(false)
           setShowTrash(true)
         }}
+        onOpenRoutines={() => {
+          setShowSettings(false)
+          setShowRoutines(true)
+        }}
       />
       <TrashModal open={showTrash} onClose={() => setShowTrash(false)} onChanged={() => void rescan()} />
+      <RoutinesModal open={showRoutines} onClose={() => setShowRoutines(false)} />
       <NewSessionModal
         open={showNew}
         onClose={() => setShowNew(false)}

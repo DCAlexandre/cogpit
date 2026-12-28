@@ -30,6 +30,7 @@ import { sessionStateSettingsPath } from './lib/sessionState'
 import { chatAvailable, chatSend, chatPermission, chatInterrupt } from './chat/desktop'
 import { ollamaModelInfos, ollamaNewChat, ollamaSend, ollamaInterrupt } from './chat/ollama'
 import { universalHandoff, universalInterrupt, universalNewChat, universalSend } from './chat/universal'
+import { deleteRoutine, listRoutines, runRoutine, saveRoutine, type Routine } from './lib/routines'
 import { detectIde, openInIde } from './lib/ide'
 import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity, generateWireguard, saveWireguardPcConfig } from './mobile'
 import type { WgOptions } from './mobile/wireguard'
@@ -262,6 +263,15 @@ export function registerIpc(): void {
     // The scan has a brand-new file to pick up — refresh the session list.
     if (!e.sender.isDestroyed()) e.sender.send('sessions:changed')
     return res
+  })
+
+  // Scheduled routines (phase 3 of #62): CRUD + run-now. Each run creates a
+  // universal conversation tagged with the routine name.
+  handle('routines:list', () => listRoutines())
+  handle('routines:save', (_e, r: Partial<Routine> & { name: string; cwd: string; prompt: string }) => saveRoutine(r))
+  handle('routines:delete', (_e, id: string) => deleteRoutine(id))
+  handle('routines:run', (_e, id: string) => {
+    void runRoutine(id)
   })
 
   // Universal multi-engine conversations (phase 2 of #62).

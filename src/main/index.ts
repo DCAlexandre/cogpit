@@ -17,6 +17,7 @@ import { ensureSessionStateHooks, startSessionStateWatcher, stopSessionStateWatc
 import { chatCloseAll } from './chat/desktop'
 import { ollamaCloseAll } from './chat/ollama'
 import { universalCloseAll } from './chat/universal'
+import { startRoutineScheduler, stopRoutineScheduler } from './lib/routines'
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -234,6 +235,9 @@ if (!gotLock) {
     startWatcher(watchRoots, notifySessionsChanged)
     logger.info('watcher', 'started', { roots: watchRoots })
 
+    // Scheduled routines (phase 3): due checks every 30 s while Cogpit runs.
+    startRoutineScheduler()
+
     // Auto-start the mobile bridge if the user left it enabled.
     void getSettings().then((s) => {
       if (s.mobileAccess) {
@@ -273,6 +277,7 @@ if (!gotLock) {
     }
     stopWatcher()
     stopSessionStateWatcher()
+    stopRoutineScheduler()
     chatCloseAll()
     ollamaCloseAll()
     universalCloseAll()

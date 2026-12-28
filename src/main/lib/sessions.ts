@@ -5,6 +5,7 @@ import { type Dirent } from 'fs'
 import type { ParsedSession, SessionAdapter } from '../adapters/types'
 import { getCached, putCached, pruneCache, flushCache } from './cache'
 import { getCustom, getHiddenProjects, loadMeta, type SessionCustom } from './meta'
+import { recordCostSample } from './costTracker'
 import { logger } from './logger'
 
 export interface SessionSummary extends ParsedSession, SessionCustom {
@@ -296,6 +297,10 @@ async function scanAllUncached(adapters: SessionAdapter[]): Promise<ScanResult> 
     projects: projects.length,
     ms: Date.now() - t0
   })
+
+  // Feed the per-day cost accrual (budget alert) — every scan knows the global
+  // estimated cost; the tracker differences successive samples.
+  recordCostSample(stats.totalCostUsd)
 
   return {
     sessions,
