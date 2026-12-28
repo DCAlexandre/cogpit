@@ -123,11 +123,16 @@ function visibleSessions(scan: ScanPayload): SessionSummary[] {
     .sort(compareRecent)
 }
 
-/** Can this conversation be DRIVEN from the phone? Managed Ollama chats always;
- *  Claude sessions need the interaction engine; gemini/codex stay view-only. */
+/** Can this conversation be DRIVEN from the phone? Managed chats (Ollama,
+ *  universal) always; Claude sessions need the interaction engine; gemini/codex
+ *  stay view-only. */
 function drivableSession(s: SessionSummary, interactive: boolean): boolean {
   const c = s.connectorId ?? 'claude-code'
-  return c === 'ollama' || (interactive && c === 'claude-code' && !s.isAgent && s.resumable !== false)
+  return (
+    c === 'ollama' ||
+    c === 'cogpit-chat' ||
+    (interactive && c === 'claude-code' && !s.isAgent && s.resumable !== false)
+  )
 }
 
 /** Who answers in this conversation — drives every "X is working" label. */
@@ -135,6 +140,8 @@ function engineNameFor(s: SessionSummary): string {
   switch (s.connectorId ?? 'claude-code') {
     case 'ollama':
       return s.version || 'Ollama' // version carries the per-conversation model
+    case 'cogpit-chat':
+      return s.version === 'claude' ? 'Claude' : s.version || 'Multi'
     case 'gemini-cli':
       return 'Gemini'
     case 'codex-cli':
@@ -226,6 +233,8 @@ export function App(): JSX.Element {
   // Who drives the open session: 'mobile' = us (PC paused), 'desktop' = the PC
   // reclaimed it (our next message takes control back), null = unknown/not contended.
   const [control, setControl] = useState<'mobile' | 'desktop' | null>(null)
+  // Failover proposal for the open universal conversation (engine limit hit).
+  const [limit, setLimit] = useState<{ engine: string; next: 'claude-code' | 'ollama' } | null>(null)
   // Session ids currently open in the desktop dock (pushed by the bridge).
   const [liveIds, setLiveIds] = useState<Set<string>>(new Set())
   const [attempt, setAttempt] = useState(0)
@@ -407,6 +416,9 @@ export function App(): JSX.Element {
         case 'search':
           setSearchHits({ query: msg.query, ids: msg.ids })
           break
+        case 'limit':
+          setLimit({ engine: msg.engine, next: msg.next })
+          break
         case 'started': {
           // Our freshly-created conversation got its identity: bind the open
           // chat to it and follow its live tail from now on.
@@ -444,6 +456,7 @@ export function App(): JSX.Element {
     setBusy(false)
     setPerm(null)
     setControl(null)
+    setLimit(null)
     setActivities([])
     pendingUserRef.current = []
     connRef.current?.send({ t: 'subscribe', file: s.filePath })
@@ -488,8 +501,24 @@ export function App(): JSX.Element {
     setMessages([])
     setActivities([])
     setControl(null)
+    setLimit(null)
     setPrefill(null)
     pendingUserRef.current = []
+  }
+  // Failover accepted from the phone: re-run the last user turn on `next`.
+  const continueOn = (next: 'claude-code' | 'ollama'): void => {
+    const s = selectedRef.current
+    if (!s) return
+    setLimit(null)
+    connRef.current?.send({
+      t: 'send',
+      file: s.filePath,
+      sessionId: s.id,
+      cwd: s.cwd,
+      text: '',
+      retry: true,
+      engineOverride: next
+    })
   }
   /** Rename / pin / favorite: persisted on the PC (userData), optimistic here —
    *  the PC's 'sessions-changed' re-syncs the real list right after.
@@ -833,6 +862,9 @@ export function App(): JSX.Element {
           onSend={sendText}
           onPerm={answerPerm}
           prefill={prefill}
+          limit={limit}
+          onLimitContinue={continueOn}
+          onLimitDismiss={() => setLimit(null)}
         />
       ) : group ? (
         <SessionList
@@ -1883,7 +1915,10 @@ function Chat({
   onModel,
   onSend,
   onPerm,
-  prefill
+  prefill,
+  limit,
+  onLimitContinue,
+  onLimitDismiss
 }: {
   session: SessionSummary
   messages: TranscriptMessage[]
@@ -1900,6 +1935,10 @@ function Chat({
   onPerm: (allow: boolean) => void
   /** Preload the composer (Android share target). Read once at mount. */
   prefill?: SharedPayload | null
+  /** Failover proposal for a universal conversation (engine limit hit). */
+  limit?: { engine: string; next: 'claude-code' | 'ollama' } | null
+  onLimitContinue?: (next: 'claude-code' | 'ollama') => void
+  onLimitDismiss?: () => void
 }): JSX.Element {
   const connector = session.connectorId ?? 'claude-code'
   const drivable = drivableSession(session, interactive)
@@ -2090,6 +2129,31 @@ function Chat({
         )}
       </div>
 
+      {limit && (
+        <div
+          className="flex items-center gap-2 border-t px-3 py-2"
+          style={{ borderColor: 'hsl(var(--primary) / 0.4)', background: 'hsl(var(--primary) / 0.1)' }}
+        >
+          <span className="min-w-0 flex-1 truncate text-[12px]" style={{ color: 'hsl(var(--fg))' }}>
+            {t('limit.banner', { engine: limit.engine === 'claude-code' ? 'Claude' : 'Ollama' })}
+          </span>
+          <button
+            onClick={() => onLimitContinue?.(limit.next)}
+            className="shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium active:opacity-70"
+            style={{ background: 'hsl(var(--primary))', color: 'hsl(34 45% 8%)' }}
+          >
+            {t('limit.continue', { name: limit.next === 'claude-code' ? 'Claude' : 'Ollama' })}
+          </button>
+          <button
+            onClick={() => onLimitDismiss?.()}
+            aria-label={t('drawer.close')}
+            className="shrink-0 px-1 text-sm active:opacity-70"
+            style={{ color: 'hsl(var(--muted))' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
       {control === 'desktop' && (
         <div
           className="border-t px-3 py-1.5 text-center text-[11px]"
@@ -2649,6 +2713,8 @@ function connectorShort(id: string | undefined): string | null {
       return 'codex'
     case 'ollama':
       return 'ollama'
+    case 'cogpit-chat':
+      return 'multi'
     default:
       return null
   }

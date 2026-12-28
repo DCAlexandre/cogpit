@@ -30,7 +30,8 @@ type ChatEventBody =
 const dynamicImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>
 
 let sdkPromise: Promise<any> | null = null
-async function loadSdk(): Promise<any> {
+/** Shared SDK loader (null when unavailable) — also used by chat/universal.ts. */
+export async function loadSdk(): Promise<any> {
   if (!sdkPromise) {
     sdkPromise = dynamicImport('@anthropic-ai/claude-agent-sdk').catch((e) => {
       logger.info('chat', 'agent SDK unavailable — chat read-only', { err: String(e) })
@@ -41,7 +42,7 @@ async function loadSdk(): Promise<any> {
 }
 
 let claudePath: string | null | undefined
-async function claudeExe(): Promise<string | undefined> {
+export async function claudeExe(): Promise<string | undefined> {
   if (claudePath === undefined) claudePath = (await resolveClaude()).path
   return claudePath ?? undefined
 }
@@ -122,6 +123,22 @@ export async function chatSend(
 
 export function chatPermission(id: string, allow: boolean): void {
   perms.get(id)?.(allow)
+}
+
+/** Build a `canUseTool` backed by the SHARED permission registry, so the
+ *  existing Allow/Deny plumbing (chat:permission → chatPermission) also serves
+ *  the universal multi-engine chat's Claude turns. */
+export function makeCanUseTool(
+  emitPermission: (id: string, tool: string, input: unknown) => void
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): (toolName: string, input: Record<string, unknown>) => Promise<any> {
+  return async (toolName, input) => {
+    const id = `cp${++permSeq}`
+    emitPermission(id, toolName, input)
+    const allow = await new Promise<boolean>((resolve) => perms.set(id, resolve))
+    perms.delete(id)
+    return allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Refusé depuis Cogpit' }
+  }
 }
 
 export function chatInterrupt(sessionId: string): void {

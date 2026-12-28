@@ -10,9 +10,16 @@ import { claudeCodeAdapter } from './claudeCode'
 import { geminiAdapter } from './gemini'
 import { codexAdapter } from './codex'
 import { ollamaAdapter } from './ollama'
+import { universalChatAdapter } from './universalChat'
 
 /** Every connector Cogpit knows about, in display/priority order. */
-export const CONNECTORS: SessionAdapter[] = [claudeCodeAdapter, geminiAdapter, codexAdapter, ollamaAdapter]
+export const CONNECTORS: SessionAdapter[] = [
+  claudeCodeAdapter,
+  geminiAdapter,
+  codexAdapter,
+  ollamaAdapter,
+  universalChatAdapter
+]
 
 /** Connector metadata safe to send across IPC (no functions). */
 export interface ConnectorInfo {

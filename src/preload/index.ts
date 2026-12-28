@@ -84,6 +84,10 @@ const api: CogpitApi = {
     models: () => ipcRenderer.invoke('ollama:models'),
     newChat: (cwd: string, model: string) => ipcRenderer.invoke('ollama:new', { cwd, model })
   },
+  uni: {
+    create: (args) => ipcRenderer.invoke('uni:new', args),
+    handoff: (args) => ipcRenderer.invoke('uni:handoff', args)
+  },
   mobile: {
     status: () => ipcRenderer.invoke('mobile:status'),
     enable: (port?: number) => ipcRenderer.invoke('mobile:enable', port),

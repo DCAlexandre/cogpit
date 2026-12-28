@@ -149,9 +149,10 @@ export function TerminalDock({
           {terminals.map((term) => {
             const device = term.sessionId ? mobileControlled.get(term.sessionId) : undefined
             const warm = warmKeys.has(term.key)
-            // Managed sessions (Ollama) have no CLI to pty — they are ALWAYS a
-            // chat view, whatever the global chat-mode setting says.
-            const managed = term.target.kind === 'resume' && term.target.session?.connectorId === 'ollama'
+            // Managed sessions (Ollama, universal) have no CLI to pty — they are
+            // ALWAYS a chat view, whatever the global chat-mode setting says.
+            const connectorId = term.target.kind === 'resume' ? term.target.session?.connectorId : undefined
+            const managed = connectorId === 'ollama' || connectorId === 'cogpit-chat'
             const asChat = chatMode || managed
             const chatInfo = asChat ? chatInfoFor?.(term) ?? null : null
             return (
@@ -162,16 +163,15 @@ export function TerminalDock({
                   <PausedTab device={device} onReclaim={() => onReclaim(term.sessionId as string)} />
                 ) : asChat ? (
                   // Chat mode: drive the session via its chat engine (Agent SDK for
-                  // Claude, the managed Ollama driver otherwise). No TerminalView is
+                  // Claude, the managed drivers otherwise). No TerminalView is
                   // mounted, so no pty runs → a single writer, no transcript clash.
                   <ChatView
                     sessionId={chatInfo?.sessionId}
                     filePath={chatInfo?.filePath}
                     cwd={chatInfo?.cwd ?? null}
                     active={!collapsed && term.key === activeKey}
-                    engineLabel={
-                      term.target.kind === 'resume' ? connectorMeta(term.target.session?.connectorId).label : undefined
-                    }
+                    connectorId={connectorId}
+                    engineLabel={connectorId ? connectorMeta(connectorId).label : undefined}
                   />
                 ) : warm ? (
                   <TerminalView

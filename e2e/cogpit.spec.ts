@@ -74,10 +74,11 @@ test('disabling a connector hides its sessions; the last one cannot be disabled'
   await page.getByTestId('open-settings').click()
   await page.getByTestId('connector-toggle-codex-cli').click()
   await page.getByTestId('connector-toggle-ollama').click()
+  await page.getByTestId('connector-toggle-cogpit-chat').click()
   await expect(page.getByTestId('connector-toggle-claude-code')).toBeDisabled()
 
   // Back to all-enabled for the next tests.
-  for (const id of ['gemini-cli', 'codex-cli', 'ollama']) {
+  for (const id of ['gemini-cli', 'codex-cli', 'ollama', 'cogpit-chat']) {
     await page.getByTestId(`connector-toggle-${id}`).click()
   }
   await page.keyboard.press('Escape')
@@ -152,6 +153,7 @@ test('new conversation asks which connector when several can launch', async () =
   // Picking Ollama adds a model step (listed from the mock endpoint, Settings
   // default pre-highlighted), then starts a managed chat (no terminal) — a
   // fresh tab appended after the previous test's one, hence .last().
+  await expect(page.getByTestId('pick-cogpit-chat')).toBeVisible()
   await page.getByTestId('pick-ollama').click()
   await expect(page.getByTestId('pick-model-mock-model')).toBeVisible()
   // The model row carries a human hint derived from /api/tags details (7.6B → balanced).
@@ -159,6 +161,28 @@ test('new conversation asks which connector when several can launch', async () =
   await expect(page.getByTestId('pick-model-mock-model')).toContainText('Balanced')
   await page.getByTestId('pick-model-mock-model').click()
   await expect(page.getByPlaceholder('Message…').last()).toBeVisible()
+})
+
+test('universal multi-engine conversation runs its ollama turns', async () => {
+  // Create via the picker: universal chat → starting engine Ollama → model.
+  await page.getByRole('button', { name: /fixture-proj/ }).first().click({ button: 'right' })
+  await page.getByText('New conversation').first().click()
+  await page.getByTestId('pick-cogpit-chat').click()
+  await expect(page.getByTestId('pick-uni-ollama')).toBeVisible()
+  await page.getByTestId('pick-uni-ollama').click()
+  await expect(page.getByTestId('pick-model-mock-model')).toBeVisible()
+  await page.getByTestId('pick-model-mock-model').click()
+
+  // The dock opened the universal chat tab: the composer carries the engine
+  // switch (themed Select) and the turn streams from the mock endpoint.
+  const input = page.getByPlaceholder('Message…').last()
+  await expect(input).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Engine for the next message' }).last()).toBeVisible()
+  await input.fill('hello universal')
+  await input.press('Enter')
+  const chat = page.getByTestId('chat-scroll').last()
+  await expect(chat.getByText('hello universal')).toBeVisible()
+  await expect(chat.locator('.md strong', { hasText: 'mock' })).toBeVisible({ timeout: 15_000 })
 })
 
 test('project AI profile materializes managed blocks (and no native selects anywhere)', async () => {
