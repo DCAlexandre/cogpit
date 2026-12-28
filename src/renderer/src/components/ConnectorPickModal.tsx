@@ -18,12 +18,15 @@ interface Props {
   connectors: ConnectorInfo[]
   /** Settings default for the Ollama model (pre-selected in step 2). */
   defaultModel: string
-  onPick: (connectorId: string, model?: string) => void
+  /** `engine` is set for universal (cogpit-chat) conversations: the starting engine. */
+  onPick: (connectorId: string, model?: string, engine?: 'claude-code' | 'ollama') => void
 }
 
 export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultModel, onPick }: Props): JSX.Element {
   const t = useT()
-  const [step, setStep] = useState<'connector' | 'model'>('connector')
+  // 'model' picks an Ollama model; the uni* steps configure a universal chat
+  // (starting engine, then its local model when that engine is Ollama).
+  const [step, setStep] = useState<'connector' | 'model' | 'uniEngine' | 'uniModel'>('connector')
   const [models, setModels] = useState<OllamaModelInfo[] | null>(null)
 
   // Fresh dialog on every open.
@@ -34,13 +37,21 @@ export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultMode
     }
   }, [open])
 
+  const loadModels = (): void => {
+    void window.api.ollama
+      ?.models()
+      .then((list) => setModels(list))
+      .catch(() => setModels([])) // endpoint down — the default model still shows
+  }
+
   const pick = (id: string): void => {
     if (id === 'ollama') {
       setStep('model')
-      void window.api.ollama
-        ?.models()
-        .then((list) => setModels(list))
-        .catch(() => setModels([])) // endpoint down — the default model still shows
+      loadModels()
+      return
+    }
+    if (id === 'cogpit-chat') {
+      setStep('uniEngine')
       return
     }
     onPick(id)
@@ -48,7 +59,8 @@ export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultMode
   }
 
   const pickModel = (model: string): void => {
-    onPick('ollama', model)
+    if (step === 'uniModel') onPick('cogpit-chat', model, 'ollama')
+    else onPick('ollama', model)
     onClose()
   }
 
@@ -67,11 +79,44 @@ export function ConnectorPickModal({ open, onClose, cwd, connectors, defaultMode
     <Modal
       open={open}
       onClose={onClose}
-      title={step === 'connector' ? t('connectorpick.title') : t('connectorpick.modelTitle')}
+      title={
+        step === 'connector'
+          ? t('connectorpick.title')
+          : step === 'uniEngine'
+            ? t('connectorpick.uniEngineTitle')
+            : t('connectorpick.modelTitle')
+      }
       className="max-w-md"
     >
       {cwd && <p className="mb-3 truncate font-mono text-xs text-muted-foreground">{cwd}</p>}
-      {step === 'connector' ? (
+      {step === 'uniEngine' ? (
+        <div className="space-y-1">
+          {connectors.some((c) => c.id === 'claude-code') && (
+            <button
+              data-testid="pick-uni-claude"
+              onClick={() => {
+                onPick('cogpit-chat', undefined, 'claude-code')
+                onClose()
+              }}
+              className="flex w-full flex-col rounded-md border border-border/60 px-3 py-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/[0.06]"
+            >
+              <span className="text-sm text-foreground">Claude Code</span>
+              <span className="text-[11px] text-muted-foreground">{t('connectorpick.uniClaudeHint')}</span>
+            </button>
+          )}
+          <button
+            data-testid="pick-uni-ollama"
+            onClick={() => {
+              setStep('uniModel')
+              loadModels()
+            }}
+            className="flex w-full flex-col rounded-md border border-border/60 px-3 py-2.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/[0.06]"
+          >
+            <span className="text-sm text-foreground">Ollama</span>
+            <span className="text-[11px] text-muted-foreground">{t('connectorpick.uniOllamaHint')}</span>
+          </button>
+        </div>
+      ) : step === 'connector' ? (
         <div className="space-y-1">
           {connectors.map((c) => {
             const { Icon } = connectorMeta(c.id)

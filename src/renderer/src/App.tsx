@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Loader2, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff, PanelRight } from 'lucide-react'
+import { BookOpen, Loader2, Shuffle, Trash2, X, Play, Plus, Pin, Star, Pencil, FolderOpen, Code2, Eye, EyeOff, PanelRight } from 'lucide-react'
 import type { AppInfo, ProjectSummary, ScanResult, Settings, SessionState, SessionSummary, TerminalTarget } from '@shared/types'
 import { applyTheme, applyAppearance } from './lib/theme'
 import { LocaleContext, resolveLocale, deviceLocale, translate, type TFunc } from './lib/i18n'
@@ -516,6 +516,83 @@ export default function App(): JSX.Element {
     [settings, openTerminal, rescan, t]
   )
 
+  // New UNIVERSAL conversation (multi-engine, phase 2): the main process creates
+  // the store, the dock opens its chat tab with a synthetic session summary.
+  const launchUni = useCallback(
+    async (cwd: string, engine: 'claude-code' | 'ollama', model?: string | null) => {
+      try {
+        const res = await window.api.uni?.create({ cwd, engine, model })
+        if (!res) return
+        window.api.log('info', 'new-uni-chat', cwd, { engine, model, sessionId: res.sessionId })
+        const now = new Date().toISOString()
+        const label = engine === 'ollama' ? (model ?? settings?.ollamaModel ?? 'ollama') : 'claude'
+        const s: SessionSummary = {
+          id: res.sessionId,
+          filePath: res.filePath,
+          projectDir: 'sessions',
+          cwd,
+          projectName: basename(cwd),
+          title: t('chat.uniTitle'),
+          titleSource: 'none',
+          gitBranch: null,
+          version: label,
+          messageCount: 0,
+          createdAt: now,
+          updatedAt: now,
+          sizeBytes: 0,
+          isAgent: false,
+          resumable: true,
+          firstPrompt: null,
+          usage: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            totalTokens: 0,
+            costUsd: null,
+            models: []
+          },
+          displayTitle: t('chat.uniTitle'),
+          projectKey: cwd,
+          connectorId: 'cogpit-chat'
+        }
+        openTerminal({ kind: 'resume', session: s }, s.displayTitle, s.id)
+        void rescan()
+      } catch (e) {
+        window.api.log('error', 'new-uni-chat', 'failed', { err: String(e) })
+        alert(t('app.ollamaCreateFailed'))
+      }
+    },
+    [settings, openTerminal, rescan, t]
+  )
+
+  // Handoff: continue an existing (usually limit-hit) session in a universal
+  // conversation seeded with a local-model summary of its transcript.
+  const handoffSession = useCallback(
+    async (s: SessionSummary) => {
+      try {
+        const res = await window.api.uni?.handoff({ filePath: s.filePath, cwd: s.cwd, title: s.displayTitle })
+        if (!res) return
+        const synthetic: SessionSummary = {
+          ...s,
+          id: res.sessionId,
+          filePath: res.filePath,
+          connectorId: 'cogpit-chat',
+          title: t('chat.uniTitle'),
+          displayTitle: `⇄ ${s.displayTitle}`,
+          resumable: true,
+          isAgent: false
+        }
+        openTerminal({ kind: 'resume', session: synthetic }, synthetic.displayTitle, synthetic.id)
+        void rescan()
+      } catch (e) {
+        window.api.log('error', 'handoff', 'failed', { err: String(e) })
+        alert(t('menu.handoffFailed'))
+      }
+    },
+    [openTerminal, rescan, t]
+  )
+
   // Connectors a new conversation can start on: enabled in Settings AND able to
   // launch here (CLI on PATH / managed engine). Claude is the floor fallback.
   const launchableConnectors = useMemo(
@@ -523,13 +600,15 @@ export default function App(): JSX.Element {
     [appInfo]
   )
 
-  /** Run a new conversation in `cwd` with a specific connector (+ model for Ollama). */
+  /** Run a new conversation in `cwd` with a specific connector (+ model for
+   *  Ollama, + starting engine for a universal conversation). */
   const launchWith = useCallback(
-    (connectorId: string, cwd: string, model?: string) => {
-      if (connectorId === 'ollama') void launchOllama(cwd, model)
+    (connectorId: string, cwd: string, model?: string, engine?: 'claude-code' | 'ollama') => {
+      if (connectorId === 'cogpit-chat') void launchUni(cwd, engine ?? 'ollama', model ?? null)
+      else if (connectorId === 'ollama') void launchOllama(cwd, model)
       else launchNew(cwd, connectorId)
     },
-    [launchNew, launchOllama]
+    [launchNew, launchOllama, launchUni]
   )
 
   /** Entry point for every "New conversation": asks which CLI when several are
@@ -820,6 +899,11 @@ export default function App(): JSX.Element {
         ...(s.resumable
           ? [{ label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) }]
           : []),
+        // Handoff: any readable transcript can seed a universal conversation
+        // (continue the work on another engine with the context summarized).
+        ...((s.connectorId ?? 'claude-code') !== 'cogpit-chat'
+          ? [{ label: t('menu.handoff'), icon: <Shuffle className="h-3.5 w-3.5" />, onClick: () => void handoffSession(s) }]
+          : []),
         { separator: true },
         { label: t('menu.rename'), icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => setRenaming(s) },
         { label: s.pinned ? t('menu.unpin') : t('menu.pin'), icon: <Pin className="h-3.5 w-3.5" />, onClick: () => setCustomFlag(s, 'pinned') },
@@ -992,7 +1076,7 @@ export default function App(): JSX.Element {
         cwd={connectorPick}
         connectors={launchableConnectors}
         defaultModel={settings.ollamaModel}
-        onPick={(id, model) => connectorPick && launchWith(id, connectorPick, model)}
+        onPick={(id, model, engine) => connectorPick && launchWith(id, connectorPick, model, engine)}
       />
       <RenameModal session={renaming} onClose={() => setRenaming(null)} onSave={renameSession} />
       <ProjectProfileModal

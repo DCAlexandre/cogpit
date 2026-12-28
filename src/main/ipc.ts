@@ -29,6 +29,7 @@ import { createPty, writePty, resizePty, killPty, killAllPty, ptyStatus } from '
 import { sessionStateSettingsPath } from './lib/sessionState'
 import { chatAvailable, chatSend, chatPermission, chatInterrupt } from './chat/desktop'
 import { ollamaModelInfos, ollamaNewChat, ollamaSend, ollamaInterrupt } from './chat/ollama'
+import { universalHandoff, universalInterrupt, universalNewChat, universalSend } from './chat/universal'
 import { detectIde, openInIde } from './lib/ide'
 import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity, generateWireguard, saveWireguardPcConfig } from './mobile'
 import type { WgOptions } from './mobile/wireguard'
@@ -214,21 +215,44 @@ export function registerIpc(): void {
   })
 
   // Interactive desktop chat. Routed by the session file's owning connector:
-  // managed Ollama conversations go to the Ollama driver, everything else to the
-  // Claude Agent SDK. Events stream back on 'chat:event' either way, and message
-  // content always comes from the transcript tail.
+  // managed conversations (Ollama, universal) go to their own driver, everything
+  // else to the Claude Agent SDK. Events stream back on 'chat:event' either way,
+  // and message content always comes from the transcript tail.
   handle('chat:available', () => chatAvailable())
-  ipcMain.on('chat:send', (e, args: { sessionId: string; cwd: string | null; text: string; filePath?: string }) => {
-    if (args.filePath && adapterForPath(args.filePath).id === 'ollama') {
-      void ollamaSend(e.sender, { sessionId: args.sessionId, filePath: args.filePath, text: args.text })
-    } else {
-      void chatSend(e.sender, args)
+  ipcMain.on(
+    'chat:send',
+    (
+      e,
+      args: {
+        sessionId: string
+        cwd: string | null
+        text: string
+        filePath?: string
+        engine?: 'claude-code' | 'ollama'
+        retry?: boolean
+      }
+    ) => {
+      const owner = args.filePath ? adapterForPath(args.filePath).id : 'claude-code'
+      if (args.filePath && owner === 'ollama') {
+        void ollamaSend(e.sender, { sessionId: args.sessionId, filePath: args.filePath, text: args.text })
+      } else if (args.filePath && owner === 'cogpit-chat') {
+        void universalSend(e.sender, {
+          sessionId: args.sessionId,
+          filePath: args.filePath,
+          text: args.text,
+          engine: args.engine,
+          retry: args.retry
+        })
+      } else {
+        void chatSend(e.sender, args)
+      }
     }
-  })
+  )
   ipcMain.on('chat:permission', (_e, id: string, allow: boolean) => chatPermission(id, allow))
   ipcMain.on('chat:interrupt', (_e, sessionId: string) => {
     chatInterrupt(sessionId)
     ollamaInterrupt(sessionId)
+    universalInterrupt(sessionId)
   })
 
   // Managed local-model connector (Ollama).
@@ -236,6 +260,18 @@ export function registerIpc(): void {
   handle('ollama:new', async (e, args: { cwd: string; model: string }) => {
     const res = await fresh(ollamaNewChat(args.cwd, args.model))
     // The scan has a brand-new file to pick up — refresh the session list.
+    if (!e.sender.isDestroyed()) e.sender.send('sessions:changed')
+    return res
+  })
+
+  // Universal multi-engine conversations (phase 2 of #62).
+  handle('uni:new', async (e, args: { cwd: string; engine: 'claude-code' | 'ollama'; model?: string | null }) => {
+    const res = await fresh(universalNewChat(args.cwd, args.engine, args.model ?? null))
+    if (!e.sender.isDestroyed()) e.sender.send('sessions:changed')
+    return res
+  })
+  handle('uni:handoff', async (e, args: { filePath: string; cwd: string | null; title: string }) => {
+    const res = await fresh(universalHandoff(args))
     if (!e.sender.isDestroyed()) e.sender.send('sessions:changed')
     return res
   })

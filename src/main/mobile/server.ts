@@ -18,6 +18,8 @@ import { claudeCodeAdapter } from '../adapters/claudeCode'
 import { adapterForPath, enabledConnectors, isKnownSessionPath, readTranscriptFor } from '../adapters'
 import { getSettings, setCustom, type SessionCustom } from '../lib/meta'
 import { ollamaModelInfos, ollamaNewChat, ollamaRun, ollamaInterrupt } from '../chat/ollama'
+import { universalInterrupt, universalRun } from '../chat/universal'
+import { chatPermission } from '../chat/desktop'
 import { liveDockSessions } from './dockState'
 import { logger } from '../lib/logger'
 
@@ -214,6 +216,27 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
     }
   }
 
+  /** Drive a UNIVERSAL conversation turn for this phone — same contract, plus
+   *  the failover proposal ('limit') when an engine is throttled. */
+  async function runUniversalFor(
+    conn: Conn,
+    args: { sessionId: string; filePath: string; text: string; engine?: 'claude-code' | 'ollama'; retry?: boolean }
+  ): Promise<void> {
+    conn.ollamaSessionId = args.sessionId // reuse the same interrupt slot
+    try {
+      await universalRun(args, {
+        onBusy: (busy) => conn.send({ t: 'busy', busy }),
+        onError: (text) => conn.send({ t: 'event', event: { kind: 'error', text } }),
+        onChanged: () => {},
+        onLimit: (engine, next) => conn.send({ t: 'limit', engine, next }),
+        // Claude-turn permissions reuse the chat permission flow of the phone.
+        onPermission: (id, tool, input) => conn.send({ t: 'permission', id, tool, input })
+      })
+    } finally {
+      conn.ollamaSessionId = null
+    }
+  }
+
   async function handle(conn: Conn, msg: ClientMsg): Promise<void> {
     switch (msg.t) {
       case 'scan': {
@@ -301,6 +324,16 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
           void runOllamaFor(conn, { sessionId: msg.sessionId, filePath: msg.file, text: msg.text })
           return
         }
+        if (msg.file && msg.sessionId && adapterForPath(msg.file).id === 'cogpit-chat') {
+          void runUniversalFor(conn, {
+            sessionId: msg.sessionId,
+            filePath: msg.file,
+            text: msg.text,
+            engine: msg.engineOverride,
+            retry: msg.retry
+          })
+          return
+        }
         if (opts.interaction) {
           opts.interaction.send({
             conn,
@@ -319,10 +352,15 @@ export function startBridge(opts: BridgeOptions): BridgeHandle {
       }
       case 'permission':
         opts.interaction?.permission(conn, msg.id, msg.allow)
+        // Universal claude turns share the desktop chat permission registry.
+        chatPermission(msg.id, msg.allow)
         return
       case 'interrupt':
         opts.interaction?.interrupt(conn)
-        if (conn.ollamaSessionId) ollamaInterrupt(conn.ollamaSessionId)
+        if (conn.ollamaSessionId) {
+          ollamaInterrupt(conn.ollamaSessionId)
+          universalInterrupt(conn.ollamaSessionId)
+        }
         return
     }
   }

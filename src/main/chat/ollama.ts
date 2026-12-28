@@ -66,6 +66,114 @@ export async function ollamaNewChat(cwd: string, model: string): Promise<{ sessi
   return { sessionId: id, filePath }
 }
 
+/** One COMPLETE Ollama turn — streaming + the read-only repo-tool loop —
+ *  decoupled from any store: the Ollama connector streams into its own store
+ *  via these callbacks, and the universal multi-engine chat (phase 2) reuses
+ *  the exact same loop for its local turns. */
+export interface OllamaTurnOpts {
+  model: string
+  /** Sandbox root for the repo tools (empty → tools off). */
+  cwd: string
+  /** Full prior context: system + history + the new user turn. */
+  messages: { role: string; content: string }[]
+  signal: AbortSignal
+  toolsEnabled: boolean
+  onDelta(text: string): Promise<void> | void
+  onToolUsed(name: string): Promise<void> | void
+  onUsage(inputTokens: number, outputTokens: number): void
+}
+
+export async function runOllamaTurn(opts: OllamaTurnOpts): Promise<void> {
+  // Stream ONE /api/chat call; returns the tool calls the model requested
+  // (empty = final answer).
+  const chatOnce = async (
+    convo: { role: string; content: string; tool_calls?: unknown; tool_name?: string }[],
+    withTools: boolean
+  ): Promise<{ role: string; content: string; tool_calls?: unknown }[]> => {
+    const res = await fetch(`${await endpoint()}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: opts.model,
+        stream: true,
+        messages: convo,
+        ...(withTools ? { tools: REPO_TOOLS } : {})
+      }),
+      signal: opts.signal
+    })
+    if (!res.ok || !res.body) {
+      const detail = await res.text().catch(() => '')
+      throw new Error(`Ollama HTTP ${res.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`)
+    }
+    const calls: { role: string; content: string; tool_calls?: unknown }[] = []
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      let nl = buf.indexOf('\n')
+      while (nl >= 0) {
+        const line = buf.slice(0, nl).trim()
+        buf = buf.slice(nl + 1)
+        nl = buf.indexOf('\n')
+        if (!line) continue
+        let chunk: Record<string, unknown>
+        try {
+          chunk = JSON.parse(line) as Record<string, unknown>
+        } catch {
+          continue
+        }
+        const msg = chunk.message as { content?: string; tool_calls?: unknown } | undefined
+        if (typeof msg?.content === 'string' && msg.content) await opts.onDelta(msg.content)
+        if (msg?.tool_calls && Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
+          calls.push({ role: 'assistant', content: '', tool_calls: msg.tool_calls })
+        }
+        if (chunk.done === true) {
+          opts.onUsage(
+            typeof chunk.prompt_eval_count === 'number' ? chunk.prompt_eval_count : 0,
+            typeof chunk.eval_count === 'number' ? chunk.eval_count : 0
+          )
+        }
+        if (typeof chunk.error === 'string') throw new Error(chunk.error)
+      }
+    }
+    return calls
+  }
+
+  // Read-only repo tools (phase 2.5): a model that rejects the `tools` field
+  // (HTTP 400) is retried once without and remembered for the rest of the run.
+  let withTools = opts.toolsEnabled && !!opts.cwd && !noToolModels.has(opts.model)
+  const convo: { role: string; content: string; tool_calls?: unknown; tool_name?: string }[] = [...opts.messages]
+  const MAX_TOOL_ROUNDS = 6
+  for (let round = 0; ; round++) {
+    let toolRequests: { role: string; content: string; tool_calls?: unknown }[]
+    try {
+      toolRequests = await chatOnce(convo, withTools)
+    } catch (e) {
+      if (withTools && /does not support tools|tool/i.test(String(e)) && round === 0) {
+        logger.info('ollama', 'model rejected tools — retrying without', { model: opts.model })
+        noToolModels.add(opts.model)
+        withTools = false
+        toolRequests = await chatOnce(convo, false)
+      } else {
+        throw e
+      }
+    }
+    const callList = toolRequests.flatMap((m) => (Array.isArray(m.tool_calls) ? m.tool_calls : []))
+    if (!callList.length || round >= MAX_TOOL_ROUNDS) break
+    for (const m of toolRequests) convo.push(m)
+    for (const call of callList as { function?: { name?: string; arguments?: Record<string, unknown> } }[]) {
+      const name = call.function?.name ?? 'unknown'
+      const toolArgs = call.function?.arguments ?? {}
+      logger.debug('ollama', 'tool call', { name, args: toolArgs })
+      await opts.onToolUsed(name)
+      convo.push({ role: 'tool', content: await runRepoTool(opts.cwd, name, toolArgs), tool_name: name })
+    }
+  }
+}
+
 /** Transport-agnostic hooks: the desktop wraps IPC, the mobile bridge wraps the
  *  encrypted WebSocket. Transcript CONTENT travels via the store file (watched
  *  by both surfaces) — these only carry state signals. */
@@ -128,110 +236,29 @@ export async function ollamaRun(
       changed()
     }
 
-    // Stream ONE /api/chat call; returns the tool calls the model requested
-    // (empty = final answer). Content accumulates into the store's assistant
-    // turn across iterations.
-    const chatOnce = async (
-      messages: { role: string; content: string; tool_calls?: unknown; tool_name?: string }[],
-      withTools: boolean
-    ): Promise<{ role: string; content: string; tool_calls?: unknown }[]> => {
-      const res = await fetch(`${await endpoint()}/api/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: (store as OllamaStore).model,
-          stream: true,
-          messages,
-          ...(withTools ? { tools: REPO_TOOLS } : {})
-        }),
-        signal: run.ac.signal
-      })
-      if (!res.ok || !res.body) {
-        const detail = await res.text().catch(() => '')
-        throw new Error(`Ollama HTTP ${res.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`)
-      }
-      const calls: { role: string; content: string; tool_calls?: unknown }[] = []
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buf = ''
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += decoder.decode(value, { stream: true })
-        let nl = buf.indexOf('\n')
-        while (nl >= 0) {
-          const line = buf.slice(0, nl).trim()
-          buf = buf.slice(nl + 1)
-          nl = buf.indexOf('\n')
-          if (!line) continue
-          let chunk: Record<string, unknown>
-          try {
-            chunk = JSON.parse(line) as Record<string, unknown>
-          } catch {
-            continue
-          }
-          const msg = chunk.message as { content?: string; tool_calls?: unknown } | undefined
-          if (typeof msg?.content === 'string' && msg.content) {
-            assistant.content += msg.content
-            await flush()
-          }
-          if (msg?.tool_calls && Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
-            calls.push({ role: 'assistant', content: '', tool_calls: msg.tool_calls })
-          }
-          if (chunk.done === true) {
-            const inTok = typeof chunk.prompt_eval_count === 'number' ? chunk.prompt_eval_count : 0
-            const outTok = typeof chunk.eval_count === 'number' ? chunk.eval_count : 0
-            ;(store as OllamaStore).usage.input += inTok
-            ;(store as OllamaStore).usage.output += outTok
-          }
-          if (typeof chunk.error === 'string') throw new Error(chunk.error)
-        }
-      }
-      return calls
-    }
-
-    // Read-only repo tools (phase 2.5): offered when enabled in Settings and a
-    // cwd exists; a model that rejects the `tools` field (HTTP 400) is retried
-    // once without and remembered for the rest of the app's life.
     const settings = await getSettings()
-    let withTools = settings.ollamaTools !== false && !!store.cwd && !noToolModels.has(store.model)
-    const convo: { role: string; content: string; tool_calls?: unknown; tool_name?: string }[] = [
-      ...(system ? [{ role: 'system', content: system }] : []),
-      ...store.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content }))
-    ]
-
-    const MAX_TOOL_ROUNDS = 6
-    for (let round = 0; ; round++) {
-      let toolRequests: { role: string; content: string; tool_calls?: unknown }[]
-      try {
-        toolRequests = await chatOnce(convo, withTools)
-      } catch (e) {
-        // Models without tool support reject the whole request — fall back once.
-        if (withTools && /does not support tools|tool/i.test(String(e)) && round === 0 && assistant.content === '') {
-          logger.info('ollama', 'model rejected tools — retrying without', { model: store.model })
-          noToolModels.add(store.model)
-          withTools = false
-          toolRequests = await chatOnce(convo, false)
-        } else {
-          throw e
-        }
-      }
-      const callList = toolRequests.flatMap((m) => (Array.isArray(m.tool_calls) ? m.tool_calls : []))
-      if (!callList.length || round >= MAX_TOOL_ROUNDS) break
-
-      // Execute each requested tool (sandboxed, read-only) and loop with the
-      // results; the chips on the assistant turn show what was consulted.
-      for (const m of toolRequests) convo.push(m)
-      for (const call of callList as { function?: { name?: string; arguments?: Record<string, unknown> } }[]) {
-        const name = call.function?.name ?? 'unknown'
-        const toolArgs = call.function?.arguments ?? {}
-        logger.debug('ollama', 'tool call', { name, args: toolArgs })
-        const result = await runRepoTool(store.cwd, name, toolArgs)
+    await runOllamaTurn({
+      model: store.model,
+      cwd: store.cwd,
+      messages: [
+        ...(system ? [{ role: 'system', content: system }] : []),
+        ...store.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content }))
+      ],
+      signal: run.ac.signal,
+      toolsEnabled: settings.ollamaTools !== false,
+      onDelta: async (text) => {
+        assistant.content += text
+        await flush()
+      },
+      onToolUsed: async (name) => {
         assistant.tools = [...(assistant.tools ?? []), name]
         await flush()
-        convo.push({ role: 'tool', content: result, tool_name: name })
+      },
+      onUsage: (inTok, outTok) => {
+        ;(store as OllamaStore).usage.input += inTok
+        ;(store as OllamaStore).usage.output += outTok
       }
-    }
+    })
     await flush(true)
     hooks.onDone?.(store.model)
   } catch (e) {

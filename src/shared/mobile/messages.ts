@@ -71,6 +71,10 @@ export type ClientMsg =
       mode?: ChatMode
       model?: string | null
       connector?: string
+      // Universal conversations only: switch the answering engine for this and
+      // later turns; `retry` re-runs the LAST user turn (failover accept).
+      engineOverride?: 'claude-code' | 'ollama'
+      retry?: boolean
     }
   | { t: 'ollama-models' }
   // customise a session WITHOUT touching its transcript (persisted in the PC's
@@ -112,6 +116,8 @@ export type ServerMsg =
   // ids of sessions whose conversation text contains `query` (echoed so the
   // phone can drop stale answers while typing)
   | { t: 'search'; query: string; ids: string[] }
+  // a universal conversation's engine hit a limit — propose `next` (one tap)
+  | { t: 'limit'; engine: 'claude-code' | 'ollama'; next: 'claude-code' | 'ollama' }
   // a live-activity step for the turn in flight on `file` (tool call / thinking)
   | { t: 'activity'; file: string; step: ActivityStep }
   // `title`/`detail` are human-readable prompt text from the SDK when available

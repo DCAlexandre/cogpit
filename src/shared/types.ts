@@ -328,6 +328,9 @@ export type ChatEvent =
   | { sessionId: string; kind: 'busy'; busy: boolean }
   | { sessionId: string; kind: 'permission'; id: string; tool: string; input: unknown }
   | { sessionId: string; kind: 'error'; text: string }
+  // A universal conversation's engine failed on a limit-shaped error: the UI
+  // proposes continuing on `next` (one tap re-runs the same turn there).
+  | { sessionId: string; kind: 'limit'; engine: 'claude-code' | 'ollama'; next: 'claude-code' | 'ollama' }
 
 export interface TrashPayload {
   filePath: string
@@ -421,12 +424,34 @@ export interface CogpitApi {
   chat?: {
     available(): Promise<boolean>
     /** `filePath` routes the message to the owning engine: a managed store path
-     *  goes to the Ollama driver, anything else to the Claude Agent SDK. */
-    send(args: { sessionId: string; cwd: string | null; text: string; filePath?: string }): void
+     *  goes to its driver (Ollama / universal), anything else to the Claude
+     *  Agent SDK. `engine` switches a universal conversation's engine for this
+     *  and later turns; `retry` re-runs the LAST user turn (failover) instead
+     *  of appending a new one. */
+    send(args: {
+      sessionId: string
+      cwd: string | null
+      text: string
+      filePath?: string
+      engine?: 'claude-code' | 'ollama'
+      retry?: boolean
+    }): void
     permission(id: string, allow: boolean): void
     interrupt(sessionId: string): void
   }
   onChat?(cb: (e: ChatEvent) => void): () => void
+  /** Universal multi-engine conversations (phase 2). Optional on older preloads. */
+  uni?: {
+    create(args: { cwd: string; engine: 'claude-code' | 'ollama'; model?: string | null }): Promise<{
+      sessionId: string
+      filePath: string
+    }>
+    /** Seed a universal conversation from an existing session (handoff). */
+    handoff(args: { filePath: string; cwd: string | null; title: string }): Promise<{
+      sessionId: string
+      filePath: string
+    }>
+  }
   /** Managed local-model connector (Ollama): Cogpit owns these conversations.
    *  Optional — absent on an older preload. */
   ollama?: {

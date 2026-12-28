@@ -2,13 +2,15 @@
  *  used on session rows, the panel badge and the new-session picker. Labels for
  *  display come from the main process (ConnectorInfo.label); these are compact
  *  fallbacks for places that only have a connectorId at hand. */
-import { Sparkles, Gem, SquareTerminal, Cpu, type LucideIcon } from 'lucide-react'
+import { Sparkles, Gem, SquareTerminal, Cpu, Shuffle, type LucideIcon } from 'lucide-react'
 
 export const CONNECTOR_META: Record<string, { label: string; Icon: LucideIcon }> = {
   'claude-code': { label: 'Claude', Icon: Sparkles },
   'gemini-cli': { label: 'Gemini', Icon: Gem },
   'codex-cli': { label: 'Codex', Icon: SquareTerminal },
-  ollama: { label: 'Ollama', Icon: Cpu }
+  ollama: { label: 'Ollama', Icon: Cpu },
+  // Universal conversations: Cogpit owns the thread, the engine can change.
+  'cogpit-chat': { label: 'Multi', Icon: Shuffle }
 }
 
 export function connectorMeta(id: string | undefined): { label: string; Icon: LucideIcon } {

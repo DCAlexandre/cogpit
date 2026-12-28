@@ -46,6 +46,9 @@ export type ClientMsg =
       mode?: ChatMode
       model?: string | null
       connector?: string
+      // Universal conversations only: engine switch + failover retry.
+      engineOverride?: 'claude-code' | 'ollama'
+      retry?: boolean
     }
   | { t: 'ollama-models' }
   // rename (null/'' clears the custom title) / pin / favorite — persisted on
@@ -75,6 +78,8 @@ export type ServerMsg =
   // `infos` (param size, family) is optional — older desktops send names only
   | { t: 'ollama-models'; models: string[]; infos?: { name: string; paramSize: string | null; family: string | null }[] }
   | { t: 'search'; query: string; ids: string[] }
+  // a universal conversation's engine hit a limit — propose `next` (one tap)
+  | { t: 'limit'; engine: 'claude-code' | 'ollama'; next: 'claude-code' | 'ollama' }
   | { t: 'activity'; file: string; step: ActivityStep }
   | { t: 'permission'; id: string; tool: string; input: unknown; title?: string; detail?: string }
   | { t: 'busy'; busy: boolean }

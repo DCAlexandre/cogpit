@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Send, Loader2, ShieldQuestion, Square } from 'lucide-react'
+import { Send, Loader2, ShieldQuestion, Square, Zap } from 'lucide-react'
 import type { TranscriptMessage, ChatPermissionRequest } from '@shared/types'
 import { Button } from './ui/button'
+import { Select } from './ui/select'
 import { Markdown } from './Markdown'
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
+
+/** Human name of a universal-chat engine. */
+function engineName(e: 'claude-code' | 'ollama'): string {
+  return e === 'claude-code' ? 'Claude' : 'Ollama'
+}
 
 interface Props {
   sessionId?: string
@@ -13,9 +19,13 @@ interface Props {
   /** Is this view the visible dock tab? Hidden tabs are display:none, which
    *  resets their scroll — re-activation must land back on the last message. */
   active?: boolean
+  /** Owning connector ('cogpit-chat' unlocks the engine switch + failover UI). */
+  connectorId?: string
   /** Engine shown in status lines ("Ollama réfléchit…") — defaults to Claude. */
   engineLabel?: string
 }
+
+type UniEngine = 'claude-code' | 'ollama'
 
 /**
  * WhatsApp-style view of a running session. The message content is read from the
@@ -24,13 +34,18 @@ interface Props {
  * process. A session shown here has no terminal pty mounted, so there's a single
  * writer and no transcript corruption.
  */
-export function ChatView({ sessionId, filePath, cwd, active = true, engineLabel }: Props): JSX.Element {
+export function ChatView({ sessionId, filePath, cwd, active = true, connectorId, engineLabel }: Props): JSX.Element {
   const t = useT()
+  const isUni = connectorId === 'cogpit-chat'
   const [messages, setMessages] = useState<TranscriptMessage[]>([])
   const [pending, setPending] = useState<string[]>([]) // optimistic user echoes
   const [busy, setBusy] = useState(false)
   const [perm, setPerm] = useState<ChatPermissionRequest | null>(null)
   const [draft, setDraft] = useState('')
+  // Universal conversations: engine for the NEXT turn (null = store's current)
+  // and the pending failover proposal after a limit-shaped failure.
+  const [engine, setEngine] = useState<UniEngine | null>(null)
+  const [limit, setLimit] = useState<{ engine: UniEngine; next: UniEngine } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   // Follow the bottom only while the reader is already there — never yank the
   // view down under someone who scrolled up to read (same rule as mobile).
@@ -74,6 +89,7 @@ export function ChatView({ sessionId, filePath, cwd, active = true, engineLabel 
         if (e.sessionId !== sessionId) return
         if (e.kind === 'busy') setBusy(e.busy)
         else if (e.kind === 'permission') setPerm({ id: e.id, tool: e.tool, input: e.input })
+        else if (e.kind === 'limit') setLimit({ engine: e.engine, next: e.next })
         else if (e.kind === 'error')
           setMessages((m) => [...m, { role: 'system', text: `⚠ ${e.text}`, timestamp: null, tools: [] }])
       }),
@@ -111,8 +127,17 @@ export function ChatView({ sessionId, filePath, cwd, active = true, engineLabel 
     atBottomRef.current = true
     setPending((p) => [...p, text])
     setDraft('')
-    // filePath lets the main process route to the owning engine (Ollama vs Claude).
-    window.api.chat?.send({ sessionId, cwd, text, filePath })
+    setLimit(null)
+    // filePath lets the main process route to the owning engine; `engine` only
+    // rides universal conversations (switches the store's engine).
+    window.api.chat?.send({ sessionId, cwd, text, filePath, ...(isUni && engine ? { engine } : {}) })
+  }
+  // Failover accepted: re-run the SAME user turn on the suggested engine (the
+  // turn is already in the store — `retry` never duplicates it).
+  const continueOn = (next: UniEngine): void => {
+    setLimit(null)
+    setEngine(next)
+    window.api.chat?.send({ sessionId, cwd, text: '', filePath, engine: next, retry: true })
   }
   const answer = (allow: boolean): void => {
     if (!perm) return
@@ -147,6 +172,21 @@ export function ChatView({ sessionId, filePath, cwd, active = true, engineLabel 
         )}
       </div>
 
+      {limit && (
+        <div className="flex items-center gap-3 border-t border-primary/40 bg-primary/10 px-4 py-2.5">
+          <Zap className="h-4 w-4 shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+            {t('chat.limitBanner', { engine: engineName(limit.engine) })}
+          </span>
+          <Button size="sm" className="shrink-0 gap-1.5" onClick={() => continueOn(limit.next)}>
+            {t('chat.continueOn', { name: engineName(limit.next) })}
+          </Button>
+          <Button size="sm" variant="ghost" className="shrink-0" onClick={() => setLimit(null)} aria-label={t('chat.dismiss')}>
+            ✕
+          </Button>
+        </div>
+      )}
+
       {perm && (
         <div className="border-t border-primary/40 bg-primary/5 px-4 py-3">
           <div className="mb-2 flex items-center gap-2 text-sm text-foreground">
@@ -168,6 +208,19 @@ export function ChatView({ sessionId, filePath, cwd, active = true, engineLabel 
       )}
 
       <div className="flex items-end gap-2 border-t border-border bg-background/50 px-3 py-2">
+        {isUni && (
+          <Select
+            value={engine ?? ''}
+            onChange={(v) => setEngine((v || null) as UniEngine | null)}
+            ariaLabel={t('chat.engine')}
+            className="h-[38px] w-[132px] shrink-0 font-mono text-xs"
+            options={[
+              { value: '', label: t('chat.engineCurrent') },
+              { value: 'claude-code', label: 'Claude' },
+              { value: 'ollama', label: 'Ollama' }
+            ]}
+          />
+        )}
         <textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

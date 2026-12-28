@@ -16,6 +16,7 @@ import { setLiveDockNotifier } from './mobile/dockState'
 import { ensureSessionStateHooks, startSessionStateWatcher, stopSessionStateWatcher } from './lib/sessionState'
 import { chatCloseAll } from './chat/desktop'
 import { ollamaCloseAll } from './chat/ollama'
+import { universalCloseAll } from './chat/universal'
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
@@ -274,6 +275,7 @@ if (!gotLock) {
     stopSessionStateWatcher()
     chatCloseAll()
     ollamaCloseAll()
+    universalCloseAll()
     killAllPty()
     void disableMobile()
     setTimeout(() => {
