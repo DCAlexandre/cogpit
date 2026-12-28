@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw, Trash2, ChevronDown, Smartphone, RotateCcw, Globe, Copy, Check, FolderDown } from 'lucide-react'
+import { RefreshCw, Trash2, ChevronDown, Smartphone, RotateCcw, Globe, Copy, Check, FolderDown, Timer } from 'lucide-react'
 import type { AppInfo, ClaudeInfo, DisplayFont, FontScale, LanguageSetting, MobileStatus, OllamaModelInfo, Palette, Settings, WireguardResult } from '@shared/types'
 import { Modal } from './ui/modal'
 import { Button } from './ui/button'
@@ -44,6 +44,7 @@ interface Props {
   onChange: (patch: Partial<Settings>) => void
   onRescan: () => void
   onOpenTrash: () => void
+  onOpenRoutines: () => void
 }
 
 export function SettingsModal({
@@ -54,7 +55,8 @@ export function SettingsModal({
   scanning,
   onChange,
   onRescan,
-  onOpenTrash
+  onOpenTrash,
+  onOpenRoutines
 }: Props): JSX.Element {
   const t = useT()
   const ptyOk = appInfo?.pty.available ?? false
@@ -218,7 +220,22 @@ export function SettingsModal({
             <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={onOpenTrash}>
               <Trash2 className="h-3.5 w-3.5" /> {t('settings.trashBtn')}
             </Button>
+            <Button variant="outline" size="sm" className="flex-1 gap-1.5" data-testid="open-routines" onClick={onOpenRoutines}>
+              <Timer className="h-3.5 w-3.5" /> {t('settings.routines')}
+            </Button>
           </div>
+          <label className="mt-3 block">
+            <span className="hud-label">{t('settings.budget')}</span>
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              value={settings.dailyBudgetUsd}
+              onChange={(e) => onChange({ dailyBudgetUsd: Math.max(0, Number(e.target.value) || 0) })}
+              className="mt-1 block w-32 rounded-md border border-input bg-input/60 px-2.5 py-1.5 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">{t('settings.budgetHint')}</p>
+          </label>
         </section>
 
         {appInfo && (

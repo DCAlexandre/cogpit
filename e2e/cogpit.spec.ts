@@ -163,6 +163,23 @@ test('new conversation asks which connector when several can launch', async () =
   await expect(page.getByPlaceholder('Message…').last()).toBeVisible()
 })
 
+test('a routine run creates a tagged universal conversation', async () => {
+  // Create a routine against the fixture project + mock endpoint, run it NOW,
+  // and watch its "⏱" conversation land in the library.
+  await page.getByTestId('open-settings').click()
+  await page.getByTestId('open-routines').click()
+  await page.getByRole('button', { name: 'New routine' }).click()
+  await page.getByPlaceholder('E.g.: Issue triage').fill('E2E routine')
+  await page.getByPlaceholder('C:\\projects\\my-app').fill(projectDir)
+  await page.getByPlaceholder('Settings default').fill('mock-model')
+  await page.getByPlaceholder('E.g.: List the failing tests and propose fixes…').fill('say hello')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('E2E routine')).toBeVisible()
+  await page.getByRole('button', { name: 'Run now' }).click()
+  await page.keyboard.press('Escape') // close the modal; the run continues PC-side
+  await expect(page.getByText('⏱ E2E routine').first()).toBeVisible({ timeout: 15_000 })
+})
+
 test('universal multi-engine conversation runs its ollama turns', async () => {
   // Create via the picker: universal chat → starting engine Ollama → model.
   await page.getByRole('button', { name: /fixture-proj/ }).first().click({ button: 'right' })

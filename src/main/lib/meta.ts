@@ -44,6 +44,8 @@ export interface Settings {
   /** Desktop notification when a working session finishes or waits for input
    *  while the window isn't focused. */
   notifyOnIdle: boolean
+  /** Daily estimated-cost alert threshold in USD (0 = off). */
+  dailyBudgetUsd: number
 }
 
 /** A dock terminal persisted across restarts — enough to re-create it. */
@@ -88,7 +90,8 @@ const DEFAULT_SETTINGS: Settings = {
   ollamaModel: '',
   ollamaTools: true,
   disabledConnectors: [],
-  notifyOnIdle: true
+  notifyOnIdle: true,
+  dailyBudgetUsd: 0
 }
 
 const DEFAULT_TERMINALS: TerminalState = { list: [], activeKey: null }

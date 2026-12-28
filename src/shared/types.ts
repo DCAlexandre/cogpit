@@ -112,6 +112,30 @@ export interface ProjectProfile {
   updatedAt: string
 }
 
+/** A scheduled routine (phase 3): a prompt run on a schedule in a project
+ *  folder by an engine; each run creates a universal conversation. */
+export interface Routine {
+  id: string
+  name: string
+  cwd: string
+  engine: 'claude-code' | 'ollama'
+  /** Ollama model for ollama runs (null = Settings default). */
+  model: string | null
+  prompt: string
+  schedule: {
+    kind: 'interval' | 'daily'
+    /** interval: every N hours (>= 1). */
+    hours?: number
+    /** daily: local "HH:MM". */
+    time?: string
+  }
+  enabled: boolean
+  createdAt: string
+  lastRunAt: string | null
+  lastStatus: 'ok' | 'error' | null
+  lastError: string | null
+}
+
 /** One model served by an Ollama endpoint (/api/tags), described well enough
  *  for the pickers to hint at what it's good for. */
 export interface OllamaModelInfo {
@@ -186,6 +210,8 @@ export interface Settings {
   /** Desktop notification when a working session finishes or waits for input
    *  while the window isn't focused. */
   notifyOnIdle: boolean
+  /** Daily estimated-cost alert threshold in USD (0 = off). */
+  dailyBudgetUsd: number
 }
 
 /** Status of the mobile companion bridge, surfaced in Settings. */
@@ -440,6 +466,13 @@ export interface CogpitApi {
     interrupt(sessionId: string): void
   }
   onChat?(cb: (e: ChatEvent) => void): () => void
+  /** Scheduled routines (phase 3). Optional on older preloads. */
+  routines?: {
+    list(): Promise<Routine[]>
+    save(r: Partial<Routine> & { name: string; cwd: string; prompt: string }): Promise<Routine>
+    delete(id: string): Promise<void>
+    run(id: string): Promise<void>
+  }
   /** Universal multi-engine conversations (phase 2). Optional on older preloads. */
   uni?: {
     create(args: { cwd: string; engine: 'claude-code' | 'ollama'; model?: string | null }): Promise<{

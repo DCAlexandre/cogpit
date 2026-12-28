@@ -88,6 +88,12 @@ const api: CogpitApi = {
     create: (args) => ipcRenderer.invoke('uni:new', args),
     handoff: (args) => ipcRenderer.invoke('uni:handoff', args)
   },
+  routines: {
+    list: () => ipcRenderer.invoke('routines:list'),
+    save: (r) => ipcRenderer.invoke('routines:save', r),
+    delete: (id) => ipcRenderer.invoke('routines:delete', id),
+    run: (id) => ipcRenderer.invoke('routines:run', id)
+  },
   mobile: {
     status: () => ipcRenderer.invoke('mobile:status'),
     enable: (port?: number) => ipcRenderer.invoke('mobile:enable', port),
