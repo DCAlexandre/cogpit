@@ -36,6 +36,9 @@ export interface Settings {
   ollamaUrl: string
   /** Default model for new managed conversations (from the endpoint's /api/tags). */
   ollamaModel: string
+  /** Read-only repo tools (list/read/grep, sandboxed to the conversation's cwd)
+   *  offered to local models that support tool calling. */
+  ollamaTools: boolean
   /** Connector ids the user switched off (never all — ipc clamps the patch). */
   disabledConnectors: string[]
   /** Desktop notification when a working session finishes or waits for input
@@ -83,6 +86,7 @@ const DEFAULT_SETTINGS: Settings = {
   mobilePort: 8790,
   ollamaUrl: 'http://localhost:11434',
   ollamaModel: '',
+  ollamaTools: true,
   disabledConnectors: [],
   notifyOnIdle: true
 }

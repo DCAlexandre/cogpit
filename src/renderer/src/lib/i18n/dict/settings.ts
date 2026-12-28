@@ -44,6 +44,9 @@ const settings = {
     'settings.ollamaModelNone': '— choisir un modèle —',
     'settings.ollamaRefresh': 'Modèles',
     'settings.ollamaUnreachable': 'Endpoint Ollama injoignable — vérifie l’URL ou que le serveur tourne.',
+    'settings.ollamaTools': 'Outils repo (lecture seule)',
+    'settings.ollamaToolsHint':
+      'Le modèle local peut lister, lire et chercher dans les fichiers du projet avant de répondre (modèles avec tool-calling uniquement — jamais d’écriture).',
     'settings.actions': 'Actions',
     'settings.refresh': 'Rafraîchir les sessions',
     'settings.trashBtn': 'Corbeille',
@@ -101,6 +104,9 @@ const settings = {
     'settings.ollamaModelNone': '— pick a model —',
     'settings.ollamaRefresh': 'Models',
     'settings.ollamaUnreachable': 'Ollama endpoint unreachable — check the URL or that the server is running.',
+    'settings.ollamaTools': 'Repo tools (read-only)',
+    'settings.ollamaToolsHint':
+      'The local model can list, read and search the project files before answering (tool-calling models only — never writes).',
     'settings.actions': 'Actions',
     'settings.refresh': 'Refresh sessions',
     'settings.trashBtn': 'Trash',

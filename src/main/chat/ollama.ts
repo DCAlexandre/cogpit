@@ -12,6 +12,7 @@
 import { BrowserWindow, type WebContents } from 'electron'
 import { getSettings } from '../lib/meta'
 import { buildProfileSystem } from '../lib/projectProfile'
+import { REPO_TOOLS, runRepoTool } from './repoTools'
 import { notifyTurnDone } from '../lib/notify'
 import type { OllamaModelInfo } from '../../shared/types'
 import { createOllamaSession, readOllamaStore, writeOllamaStore, type OllamaStore } from '../adapters/ollama'
@@ -25,6 +26,9 @@ interface Run {
   ac: AbortController
 }
 const runs = new Map<string, Run>()
+
+/** Models that rejected the `tools` field — remembered to skip the failed try. */
+const noToolModels = new Set<string>()
 
 /** Base endpoint URL from Settings, normalised (no trailing slash). */
 async function endpoint(): Promise<string> {
@@ -106,27 +110,14 @@ export async function ollamaRun(
     // is injected as a system message AT REQUEST TIME (never persisted in the
     // store) — edits to the profile apply to the next turn immediately.
     const system = await buildProfileSystem(store.cwd).catch(() => null)
-    const res = await fetch(`${await endpoint()}/api/chat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: store.model,
-        stream: true,
-        messages: [
-          ...(system ? [{ role: 'system', content: system }] : []),
-          ...store.messages.map((m) => ({ role: m.role, content: m.content }))
-        ]
-      }),
-      signal: run.ac.signal
-    })
-    if (!res.ok || !res.body) {
-      const detail = await res.text().catch(() => '')
-      throw new Error(`Ollama HTTP ${res.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`)
-    }
 
     // The reply grows inside the store so the chat view streams it. Flushes are
     // throttled — every disk write triggers a renderer transcript reload.
-    const assistant = { role: 'assistant' as const, content: '', timestamp: new Date().toISOString() }
+    const assistant: OllamaStore['messages'][number] = {
+      role: 'assistant',
+      content: '',
+      timestamp: new Date().toISOString()
+    }
     store.messages.push(assistant)
     let lastFlush = 0
     const flush = async (force = false): Promise<void> => {
@@ -137,37 +128,108 @@ export async function ollamaRun(
       changed()
     }
 
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buf = ''
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buf += decoder.decode(value, { stream: true })
-      let nl = buf.indexOf('\n')
-      while (nl >= 0) {
-        const line = buf.slice(0, nl).trim()
-        buf = buf.slice(nl + 1)
-        nl = buf.indexOf('\n')
-        if (!line) continue
-        let chunk: Record<string, unknown>
-        try {
-          chunk = JSON.parse(line) as Record<string, unknown>
-        } catch {
-          continue
+    // Stream ONE /api/chat call; returns the tool calls the model requested
+    // (empty = final answer). Content accumulates into the store's assistant
+    // turn across iterations.
+    const chatOnce = async (
+      messages: { role: string; content: string; tool_calls?: unknown; tool_name?: string }[],
+      withTools: boolean
+    ): Promise<{ role: string; content: string; tool_calls?: unknown }[]> => {
+      const res = await fetch(`${await endpoint()}/api/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: (store as OllamaStore).model,
+          stream: true,
+          messages,
+          ...(withTools ? { tools: REPO_TOOLS } : {})
+        }),
+        signal: run.ac.signal
+      })
+      if (!res.ok || !res.body) {
+        const detail = await res.text().catch(() => '')
+        throw new Error(`Ollama HTTP ${res.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`)
+      }
+      const calls: { role: string; content: string; tool_calls?: unknown }[] = []
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let nl = buf.indexOf('\n')
+        while (nl >= 0) {
+          const line = buf.slice(0, nl).trim()
+          buf = buf.slice(nl + 1)
+          nl = buf.indexOf('\n')
+          if (!line) continue
+          let chunk: Record<string, unknown>
+          try {
+            chunk = JSON.parse(line) as Record<string, unknown>
+          } catch {
+            continue
+          }
+          const msg = chunk.message as { content?: string; tool_calls?: unknown } | undefined
+          if (typeof msg?.content === 'string' && msg.content) {
+            assistant.content += msg.content
+            await flush()
+          }
+          if (msg?.tool_calls && Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
+            calls.push({ role: 'assistant', content: '', tool_calls: msg.tool_calls })
+          }
+          if (chunk.done === true) {
+            const inTok = typeof chunk.prompt_eval_count === 'number' ? chunk.prompt_eval_count : 0
+            const outTok = typeof chunk.eval_count === 'number' ? chunk.eval_count : 0
+            ;(store as OllamaStore).usage.input += inTok
+            ;(store as OllamaStore).usage.output += outTok
+          }
+          if (typeof chunk.error === 'string') throw new Error(chunk.error)
         }
-        const msg = chunk.message as { content?: string } | undefined
-        if (typeof msg?.content === 'string') {
-          assistant.content += msg.content
-          await flush()
+      }
+      return calls
+    }
+
+    // Read-only repo tools (phase 2.5): offered when enabled in Settings and a
+    // cwd exists; a model that rejects the `tools` field (HTTP 400) is retried
+    // once without and remembered for the rest of the app's life.
+    const settings = await getSettings()
+    let withTools = settings.ollamaTools !== false && !!store.cwd && !noToolModels.has(store.model)
+    const convo: { role: string; content: string; tool_calls?: unknown; tool_name?: string }[] = [
+      ...(system ? [{ role: 'system', content: system }] : []),
+      ...store.messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content }))
+    ]
+
+    const MAX_TOOL_ROUNDS = 6
+    for (let round = 0; ; round++) {
+      let toolRequests: { role: string; content: string; tool_calls?: unknown }[]
+      try {
+        toolRequests = await chatOnce(convo, withTools)
+      } catch (e) {
+        // Models without tool support reject the whole request — fall back once.
+        if (withTools && /does not support tools|tool/i.test(String(e)) && round === 0 && assistant.content === '') {
+          logger.info('ollama', 'model rejected tools — retrying without', { model: store.model })
+          noToolModels.add(store.model)
+          withTools = false
+          toolRequests = await chatOnce(convo, false)
+        } else {
+          throw e
         }
-        if (chunk.done === true) {
-          const inTok = typeof chunk.prompt_eval_count === 'number' ? chunk.prompt_eval_count : 0
-          const outTok = typeof chunk.eval_count === 'number' ? chunk.eval_count : 0
-          store.usage.input += inTok
-          store.usage.output += outTok
-        }
-        if (typeof chunk.error === 'string') throw new Error(chunk.error)
+      }
+      const callList = toolRequests.flatMap((m) => (Array.isArray(m.tool_calls) ? m.tool_calls : []))
+      if (!callList.length || round >= MAX_TOOL_ROUNDS) break
+
+      // Execute each requested tool (sandboxed, read-only) and loop with the
+      // results; the chips on the assistant turn show what was consulted.
+      for (const m of toolRequests) convo.push(m)
+      for (const call of callList as { function?: { name?: string; arguments?: Record<string, unknown> } }[]) {
+        const name = call.function?.name ?? 'unknown'
+        const toolArgs = call.function?.arguments ?? {}
+        logger.debug('ollama', 'tool call', { name, args: toolArgs })
+        const result = await runRepoTool(store.cwd, name, toolArgs)
+        assistant.tools = [...(assistant.tools ?? []), name]
+        await flush()
+        convo.push({ role: 'tool', content: result, tool_name: name })
       }
     }
     await flush(true)
