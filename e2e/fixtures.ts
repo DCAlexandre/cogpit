@@ -33,6 +33,8 @@ export function buildFixtureHome(ollamaUrl: string): Fixture {
   const home = mkdtempSync(join(tmpdir(), 'cogpit-e2e-'))
   const projectDir = join(home, 'fixture-proj')
   mkdirSync(projectDir, { recursive: true })
+  // Target of the mock's read_file tool call (repo-tools e2e).
+  writeFileSync(join(projectDir, 'tool-target.md'), 'SECRET-MARKER-42 lives in this fixture file.\n')
 
   // --- Claude Code store -----------------------------------------------------
   const claudeProj = join(home, '.claude', 'projects', 'fixture-proj-encoded')
@@ -211,13 +213,41 @@ export function startMockOllama(): Promise<{ url: string; server: Server }> {
       let body = ''
       req.on('data', (c) => (body += c))
       req.on('end', () => {
-        void body
+        // Tool-calling flow: a prompt containing "use the repo tools" makes the
+        // mock request read_file(tool-target.md); the follow-up call (which
+        // carries the tool result) answers by echoing that result.
+        let parsed: { tools?: unknown; messages?: { role: string; content: string }[] } = {}
+        try {
+          parsed = JSON.parse(body || '{}')
+        } catch {
+          /* keep defaults */
+        }
+        const msgs = parsed.messages ?? []
+        const toolResult = msgs.find((m) => m.role === 'tool')
+        const lastUser = [...msgs].reverse().find((m) => m.role === 'user')?.content ?? ''
         res.writeHead(200, { 'content-type': 'application/x-ndjson' })
-        const chunks = [
-          { message: { role: 'assistant', content: `${MOCK_REPLY_PLAIN} ` } },
-          { message: { role: 'assistant', content: '**mock**!' } },
-          { done: true, prompt_eval_count: 10, eval_count: 5 }
-        ]
+        const chunks = toolResult
+          ? [
+              { message: { role: 'assistant', content: 'TOOLED: ' } },
+              { message: { role: 'assistant', content: toolResult.content.slice(0, 60) } },
+              { done: true, prompt_eval_count: 10, eval_count: 5 }
+            ]
+          : parsed.tools && /use the repo tools/i.test(lastUser)
+            ? [
+                {
+                  message: {
+                    role: 'assistant',
+                    content: '',
+                    tool_calls: [{ function: { name: 'read_file', arguments: { path: 'tool-target.md' } } }]
+                  }
+                },
+                { done: true, prompt_eval_count: 5, eval_count: 2 }
+              ]
+            : [
+                { message: { role: 'assistant', content: `${MOCK_REPLY_PLAIN} ` } },
+                { message: { role: 'assistant', content: '**mock**!' } },
+                { done: true, prompt_eval_count: 10, eval_count: 5 }
+              ]
         let i = 0
         const tick = (): void => {
           if (i >= chunks.length) {

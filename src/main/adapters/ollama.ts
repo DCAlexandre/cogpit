@@ -47,6 +47,8 @@ export interface OllamaMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
   timestamp: string
+  /** Repo tools consulted during this assistant turn (shown as chips). */
+  tools?: string[]
 }
 
 /** On-disk shape of one managed conversation. */
@@ -144,7 +146,7 @@ async function readTranscript(filePath: string, maxMessages = 2000): Promise<Tra
     role: m.role,
     text: m.content,
     timestamp: m.timestamp ?? null,
-    tools: []
+    tools: m.tools ?? []
   }))
 }
 

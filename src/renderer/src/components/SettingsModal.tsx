@@ -390,6 +390,10 @@ function OllamaSection({
         </Button>
       </div>
       {unreachable && <p className="mt-1.5 px-1 text-xs text-destructive">{t('settings.ollamaUnreachable')}</p>}
+      <div className="mt-2">
+        <Toggle label={t('settings.ollamaTools')} value={settings.ollamaTools} onChange={(v) => onChange({ ollamaTools: v })} />
+        <p className="px-1 text-xs text-muted-foreground">{t('settings.ollamaToolsHint')}</p>
+      </div>
     </section>
   )
 }

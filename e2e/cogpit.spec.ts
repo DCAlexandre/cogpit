@@ -125,6 +125,19 @@ test('managed ollama chat streams a reply from the endpoint', async () => {
   expect(atBottom).toBe(true)
 })
 
+test('local model consults the read-only repo tools before answering', async () => {
+  // Same open chat tab: the mock answers this prompt with a read_file tool
+  // call, Cogpit executes it (sandboxed to the fixture project) and loops the
+  // result back — the final answer embeds the file content.
+  const chat = page.getByTestId('chat-scroll')
+  const input = page.getByPlaceholder('Message…')
+  await input.fill('use the repo tools please')
+  await input.press('Enter')
+  await expect(chat.getByText(/SECRET-MARKER-42/)).toBeVisible({ timeout: 15_000 })
+  // The assistant turn carries the tool chip.
+  await expect(chat.getByText('⚙ read_file')).toBeVisible()
+})
+
 // Runs AFTER the streaming test: it opens a second chat tab, so chat-scoped
 // locators from earlier tests would stop being unique.
 test('new conversation asks which connector when several can launch', async () => {

@@ -177,6 +177,9 @@ export interface Settings {
   ollamaUrl: string
   /** Default model for new managed conversations (from the endpoint's /api/tags). */
   ollamaModel: string
+  /** Read-only repo tools (list/read/grep, sandboxed to the conversation's cwd)
+   *  offered to local models that support tool calling. */
+  ollamaTools: boolean
   /** Connector ids the user switched off (never all of them — the UI and the
    *  main process both keep at least one enabled). */
   disabledConnectors: string[]
