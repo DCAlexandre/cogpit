@@ -31,6 +31,8 @@ import { chatAvailable, chatSend, chatPermission, chatInterrupt } from './chat/d
 import { ollamaModelInfos, ollamaNewChat, ollamaSend, ollamaInterrupt } from './chat/ollama'
 import { universalHandoff, universalInterrupt, universalNewChat, universalSend } from './chat/universal'
 import { deleteRoutine, listRoutines, runRoutine, saveRoutine, type Routine } from './lib/routines'
+import { listPins, togglePin } from './lib/pins'
+import type { MessagePin } from '../shared/types'
 import { detectIde, openInIde } from './lib/ide'
 import { enableMobile, disableMobile, mobileStatus, rotateMobileIdentity, generateWireguard, saveWireguardPcConfig } from './mobile'
 import type { WgOptions } from './mobile/wireguard'
@@ -264,6 +266,10 @@ export function registerIpc(): void {
     if (!e.sender.isDestroyed()) e.sender.send('sessions:changed')
     return res
   })
+
+  // Pinned messages (#73): per-conversation bookmarks, stored in userData.
+  handle('pins:list', (_e, sessionId: string) => listPins(sessionId))
+  handle('pins:toggle', (_e, args: { sessionId: string; pin: MessagePin }) => togglePin(args.sessionId, args.pin))
 
   // Scheduled routines (phase 3 of #62): CRUD + run-now. Each run creates a
   // universal conversation tagged with the routine name.

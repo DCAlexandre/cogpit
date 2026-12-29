@@ -166,6 +166,22 @@ export interface ScanResult {
   adapter: string
 }
 
+/** A pinned message inside one conversation (#73). Lives in the app's userData
+ *  (pins.json) — the source `.jsonl` is NEVER touched. The anchor is
+ *  `<index>:<contentHash>` computed renderer-side: the index locates the message
+ *  fast, the hash survives the list shifting (the conversation growing or the
+ *  transcript being re-read) by allowing a full rescan on mismatch. */
+export interface MessagePin {
+  anchor: string
+  /** Position in the rendered message list at pin time (a hint, not a truth). */
+  index: number
+  role: string
+  /** First characters of the message text — keeps the pins panel readable even
+   *  if the message can no longer be located. */
+  excerpt: string
+  pinnedAt: string
+}
+
 export interface TranscriptMessage {
   role: 'user' | 'assistant' | 'system'
   text: string
@@ -466,6 +482,13 @@ export interface CogpitApi {
     interrupt(sessionId: string): void
   }
   onChat?(cb: (e: ChatEvent) => void): () => void
+  /** Per-conversation pinned messages (#73). Optional on older preloads. */
+  pins?: {
+    list(sessionId: string): Promise<MessagePin[]>
+    /** Adds the pin, or removes it when one with the same anchor exists.
+     *  Returns the session's updated pin list. */
+    toggle(sessionId: string, pin: MessagePin): Promise<MessagePin[]>
+  }
   /** Scheduled routines (phase 3). Optional on older preloads. */
   routines?: {
     list(): Promise<Routine[]>

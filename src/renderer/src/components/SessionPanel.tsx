@@ -181,7 +181,11 @@ export function SessionPanel({ session, ideName, onClose, onResume, onPatch, onT
       {/* Body */}
       <div className="relative flex-1 overflow-hidden">
         <div className={cn('absolute inset-0 overflow-y-auto', tab !== 'apercu' && 'hidden')}>
-          <TranscriptView filePath={session.filePath} assistantLabel={connectorMeta(session.connectorId).label} />
+          <TranscriptView
+            filePath={session.filePath}
+            sessionId={session.id}
+            assistantLabel={connectorMeta(session.connectorId).label}
+          />
         </div>
         <div className={cn('absolute inset-0 overflow-y-auto p-4', tab !== 'infos' && 'hidden')}>
           <DetailsTab session={session} onDelete={() => onDelete(session)} />
