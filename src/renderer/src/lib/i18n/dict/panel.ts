@@ -24,7 +24,7 @@ const panel = {
     'panel.fieldProject': 'Projet',
     'panel.fieldFolder': 'Dossier',
     'panel.fieldBranch': 'Branche',
-    'panel.fieldClaudeVersion': 'Version Claude',
+    'panel.fieldEngineVersion': 'Moteur / version',
     'panel.fieldMessages': 'Messages',
     'panel.fieldCreated': 'Créée',
     'panel.fieldModified': 'Modifiée',
@@ -41,7 +41,7 @@ const panel = {
     'transcript.loading': 'Lecture de la conversation…',
     'transcript.empty': 'Aucun message lisible dans cette session.',
     'transcript.roleUser': 'Vous',
-    'transcript.roleAssistant': 'Claude'
+    'transcript.roleAssistant': 'Assistant'
   } as Record<string, string>,
   en: {
     // SessionPanel
@@ -67,7 +67,7 @@ const panel = {
     'panel.fieldProject': 'Project',
     'panel.fieldFolder': 'Folder',
     'panel.fieldBranch': 'Branch',
-    'panel.fieldClaudeVersion': 'Claude version',
+    'panel.fieldEngineVersion': 'Engine / version',
     'panel.fieldMessages': 'Messages',
     'panel.fieldCreated': 'Created',
     'panel.fieldModified': 'Modified',
@@ -84,7 +84,7 @@ const panel = {
     'transcript.loading': 'Reading the conversation…',
     'transcript.empty': 'No readable message in this session.',
     'transcript.roleUser': 'You',
-    'transcript.roleAssistant': 'Claude'
+    'transcript.roleAssistant': 'Assistant'
   } as Record<string, string>
 }
 export default panel

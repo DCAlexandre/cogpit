@@ -15,8 +15,8 @@ const terminal = {
     'dock.queued': 'En file — se recharge à son tour',
     'dock.queuedHint': 'Reprise de la session…',
     'dock.pausedShort': 'En pause (pilotée depuis le mobile)',
-    'dock.stateWorking': 'Claude travaille…',
-    'dock.stateWaiting': 'Claude attend ta réponse',
+    'dock.stateWorking': 'Travail en cours…',
+    'dock.stateWaiting': 'Attend ta réponse',
     'dock.stateIdle': 'Au repos',
     // TerminalView
     'terminal.ended': '\r\n\x1b[2m— session terminée —\x1b[0m',
@@ -52,8 +52,8 @@ const terminal = {
     'dock.queued': 'Queued — loads when its turn comes',
     'dock.queuedHint': 'Resuming the session…',
     'dock.pausedShort': 'Paused (driven from mobile)',
-    'dock.stateWorking': 'Claude is working…',
-    'dock.stateWaiting': 'Claude needs your input',
+    'dock.stateWorking': 'Working…',
+    'dock.stateWaiting': 'Needs your input',
     'dock.stateIdle': 'Idle',
     // TerminalView
     'terminal.ended': '\r\n\x1b[2m— session ended —\x1b[0m',
