@@ -224,7 +224,7 @@ function DetailsTab({ session, onDelete }: { session: SessionSummary; onDelete: 
     [t('panel.fieldProject'), session.projectName],
     [t('panel.fieldFolder'), session.cwd ?? '—'],
     [t('panel.fieldBranch'), session.gitBranch ?? '—'],
-    [t('panel.fieldClaudeVersion'), session.version ?? '—'],
+    [t('panel.fieldEngineVersion'), session.version ?? '—'],
     [t('panel.fieldMessages'), String(session.messageCount)],
     [t('panel.fieldCreated'), formatDateTime(session.createdAt)],
     [t('panel.fieldModified'), formatDateTime(session.updatedAt)],
