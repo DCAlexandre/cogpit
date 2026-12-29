@@ -94,6 +94,30 @@ test('claude preview renders markdown and offers resume', async () => {
   await expect(page.getByTestId('session-cost')).toContainText('$')
 })
 
+test('pinning a message adds a jump-back strip that survives reopening', async () => {
+  // The claude preview is still open from the previous test. Pin the first
+  // message: the strip appears with its excerpt.
+  await page.getByTestId('pin-msg').first().click()
+  await expect(page.getByTestId('pins-strip')).toBeVisible()
+  await expect(page.getByTestId('pin-item')).toHaveCount(1)
+
+  // Jump: the target row gets the transient highlight ring.
+  await page.getByTestId('pin-item').click()
+  await expect(page.locator('.ring-2')).toHaveCount(1)
+
+  // Pins are per-session AND persisted: the gemini preview has none, coming
+  // back to the claude one restores the strip from the userData store.
+  await page.getByText(GEMINI_TITLE).first().click()
+  await expect(page.getByText('Gemini fixture answer.')).toBeVisible()
+  await expect(page.getByTestId('pins-strip')).toBeHidden()
+  await page.getByText(CLAUDE_TITLE).first().click()
+  await expect(page.getByTestId('pins-strip')).toBeVisible()
+
+  // Unpin (the filled button is the pinned one) → the strip goes away.
+  await page.locator('[data-testid="pin-msg"][aria-pressed="true"]').click()
+  await expect(page.getByTestId('pins-strip')).toBeHidden()
+})
+
 test('antigravity sessions are preview-only (no resume)', async () => {
   await page.getByText(GEMINI_TITLE).first().click()
   await expect(page.getByText('Gemini fixture answer.')).toBeVisible()

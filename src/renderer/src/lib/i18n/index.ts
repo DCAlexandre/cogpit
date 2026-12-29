@@ -10,6 +10,7 @@ import mobile from './dict/mobile'
 import chat from './dict/chat'
 import profile from './dict/profile'
 import routines from './dict/routines'
+import pins from './dict/pins'
 
 export type Locale = 'fr' | 'en'
 /** User setting: an explicit language, or follow the device. */
@@ -21,7 +22,7 @@ export interface Fragment {
   en: Record<string, string>
 }
 
-const FRAGMENTS: Fragment[] = [app, nav, list, settings, panel, modals, terminal, mobile, chat, profile, routines]
+const FRAGMENTS: Fragment[] = [app, nav, list, settings, panel, modals, terminal, mobile, chat, profile, routines, pins]
 const DICT: Record<Locale, Record<string, string>> = {
   fr: Object.assign({}, ...FRAGMENTS.map((f) => f.fr)),
   en: Object.assign({}, ...FRAGMENTS.map((f) => f.en))

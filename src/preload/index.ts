@@ -88,6 +88,10 @@ const api: CogpitApi = {
     create: (args) => ipcRenderer.invoke('uni:new', args),
     handoff: (args) => ipcRenderer.invoke('uni:handoff', args)
   },
+  pins: {
+    list: (sessionId) => ipcRenderer.invoke('pins:list', sessionId),
+    toggle: (sessionId, pin) => ipcRenderer.invoke('pins:toggle', { sessionId, pin })
+  },
   routines: {
     list: () => ipcRenderer.invoke('routines:list'),
     save: (r) => ipcRenderer.invoke('routines:save', r),
