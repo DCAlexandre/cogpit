@@ -1,5 +1,8 @@
-// Generates resources/icon.png — a brass gear on a dark plate. Pure Node (zlib),
-// no image deps, so it runs anywhere. Re-run with `npm run gen:icon`.
+// Generates resources/icon.png AND resources/icon.ico — a brass gear on a dark
+// plate. Pure Node (zlib), no image deps, so it runs anywhere. The .ico packs
+// PNG-compressed entries (Vista+) at 256/48/32/16 px: Windows shortcuts and the
+// AppUserModelId registration need a real .ico, a lone .png won't do.
+// Re-run with `npm run gen:icon`.
 const zlib = require('zlib')
 const fs = require('fs')
 const path = require('path')
@@ -39,24 +42,48 @@ function isGear(x, y) {
   return ring || hub || spoke
 }
 
-const raw = Buffer.alloc((SIZE * 4 + 1) * SIZE)
-let o = 0
+// Master art: plain RGBA at 256, no PNG row filters (added at encode time).
+const rgba256 = Buffer.alloc(SIZE * SIZE * 4)
 for (let y = 0; y < SIZE; y++) {
-  raw[o++] = 0 // filter: none
   const brass = brassAt(y)
   for (let x = 0; x < SIZE; x++) {
-    if (isGear(x, y)) {
-      raw[o++] = brass[0]
-      raw[o++] = brass[1]
-      raw[o++] = brass[2]
-      raw[o++] = 255
-    } else {
-      raw[o++] = BG[0]
-      raw[o++] = BG[1]
-      raw[o++] = BG[2]
-      raw[o++] = 255
+    const o = (y * SIZE + x) * 4
+    const px = isGear(x, y) ? brass : BG
+    rgba256[o] = px[0]
+    rgba256[o + 1] = px[1]
+    rgba256[o + 2] = px[2]
+    rgba256[o + 3] = 255
+  }
+}
+
+/** Box-average downscale (`from` is a multiple of `to` for our sizes). */
+function downscale(rgba, from, to) {
+  const out = Buffer.alloc(to * to * 4)
+  const k = from / to
+  for (let y = 0; y < to; y++) {
+    for (let x = 0; x < to; x++) {
+      let r = 0,
+        g = 0,
+        b = 0,
+        a = 0
+      for (let dy = 0; dy < k; dy++) {
+        for (let dx = 0; dx < k; dx++) {
+          const o = ((y * k + dy) * from + (x * k + dx)) * 4
+          r += rgba[o]
+          g += rgba[o + 1]
+          b += rgba[o + 2]
+          a += rgba[o + 3]
+        }
+      }
+      const n = k * k
+      const o = (y * to + x) * 4
+      out[o] = Math.round(r / n)
+      out[o + 1] = Math.round(g / n)
+      out[o + 2] = Math.round(b / n)
+      out[o + 3] = Math.round(a / n)
     }
   }
+  return out
 }
 
 // --- PNG chunk plumbing ---
@@ -86,23 +113,64 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc])
 }
 
-const ihdr = Buffer.alloc(13)
-ihdr.writeUInt32BE(SIZE, 0)
-ihdr.writeUInt32BE(SIZE, 4)
-ihdr[8] = 8 // bit depth
-ihdr[9] = 6 // RGBA
-ihdr[10] = 0
-ihdr[11] = 0
-ihdr[12] = 0
+function encodePng(rgba, size) {
+  // Interleave the per-row filter byte (0 = none) expected by the PNG stream.
+  const raw = Buffer.alloc((size * 4 + 1) * size)
+  for (let y = 0; y < size; y++) {
+    raw[y * (size * 4 + 1)] = 0
+    rgba.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4)
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(size, 0)
+  ihdr.writeUInt32BE(size, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 6 // RGBA
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0))
+  ])
+}
 
-const png = Buffer.concat([
-  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-  chunk('IHDR', ihdr),
-  chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
-  chunk('IEND', Buffer.alloc(0))
-])
+/** ICO container with PNG-compressed entries (valid since Vista). */
+function encodeIco(entries) {
+  const header = Buffer.alloc(6)
+  header.writeUInt16LE(0, 0) // reserved
+  header.writeUInt16LE(1, 2) // type: icon
+  header.writeUInt16LE(entries.length, 4)
+  const dirs = []
+  const blobs = []
+  let offset = 6 + entries.length * 16
+  for (const { size, png } of entries) {
+    const d = Buffer.alloc(16)
+    d[0] = size === 256 ? 0 : size // 0 means 256
+    d[1] = size === 256 ? 0 : size
+    d[2] = 0 // palette
+    d[3] = 0 // reserved
+    d.writeUInt16LE(1, 4) // planes
+    d.writeUInt16LE(32, 6) // bpp
+    d.writeUInt32LE(png.length, 8)
+    d.writeUInt32LE(offset, 12)
+    dirs.push(d)
+    blobs.push(png)
+    offset += png.length
+  }
+  return Buffer.concat([header, ...dirs, ...blobs])
+}
 
-const out = path.join(__dirname, '..', 'resources', 'icon.png')
-fs.mkdirSync(path.dirname(out), { recursive: true })
-fs.writeFileSync(out, png)
-console.log('icon written:', out, `(${png.length} bytes)`)
+const outDir = path.join(__dirname, '..', 'resources')
+fs.mkdirSync(outDir, { recursive: true })
+
+const png256 = encodePng(rgba256, SIZE)
+fs.writeFileSync(path.join(outDir, 'icon.png'), png256)
+console.log('icon written:', path.join(outDir, 'icon.png'), `(${png256.length} bytes)`)
+
+const ico = encodeIco(
+  [256, 48, 32, 16].map((size) => ({
+    size,
+    png: size === SIZE ? png256 : encodePng(downscale(rgba256, SIZE, size), size)
+  }))
+)
+fs.writeFileSync(path.join(outDir, 'icon.ico'), ico)
+console.log('icon written:', path.join(outDir, 'icon.ico'), `(${ico.length} bytes)`)

@@ -25,6 +25,11 @@ let exitArmed = false
 let lastHangReloadAt = 0
 
 const iconPath = join(__dirname, '../../resources/icon.png')
+const icoPath = join(__dirname, '../../resources/icon.ico')
+
+/** Same id as the installer (electron-builder appId) so dev and packaged runs
+ *  share one taskbar identity. */
+const APP_USER_MODEL_ID = 'dev.cogpit.app'
 
 // 1x1 transparent PNG — last-resort so Tray never throws on a missing icon.
 const FALLBACK_ICON =
@@ -38,6 +43,33 @@ function appIcon(): Electron.NativeImage {
   return nativeImage.createFromDataURL(FALLBACK_ICON)
 }
 
+/** Windows taskbar + toast identity. Without an explicit AppUserModelId a dev
+ *  run inherits electron.exe's ("electron.app.Electron"): the taskbar can fall
+ *  back to the Electron logo and toasts are branded "Electron". Windows
+ *  resolves a custom id's name/icon through a Start-Menu shortcut carrying it
+ *  (toasts NEED that shortcut to show at all), so register a dev one — the
+ *  installer owns the real shortcut for packaged runs. */
+function ensureWindowsAppIdentity(): void {
+  if (process.platform !== 'win32') return
+  app.setAppUserModelId(APP_USER_MODEL_ID)
+  if (app.isPackaged) return
+  try {
+    const lnk = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Cogpit (dev).lnk')
+    shell.writeShortcutLink(lnk, 'create', {
+      // Launches the last BUILT app (electron.exe <repo>) — the shortcut's real
+      // job is registering the AUMID's icon + display name with the shell.
+      target: process.execPath,
+      args: `"${app.getAppPath()}"`,
+      cwd: app.getAppPath(),
+      appUserModelId: APP_USER_MODEL_ID,
+      description: 'Cogpit (dev)',
+      ...(existsSync(icoPath) ? { icon: icoPath, iconIndex: 0 } : {})
+    })
+  } catch (e) {
+    logger.warn('app', 'dev shortcut registration failed', String(e))
+  }
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1220,
@@ -47,7 +79,9 @@ function createWindow(): void {
     show: false,
     frame: false,
     backgroundColor: '#1b1813',
-    icon: existsSync(iconPath) ? iconPath : undefined,
+    // Guarded nativeImage (same as the tray): a missing/corrupt png degrades to
+    // the transparent fallback instead of silently reverting to Electron's logo.
+    icon: appIcon(),
     title: 'Cogpit',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -196,6 +230,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     initLogger()
     logger.info('app', 'ready', { pty: ptyStatus(), claudeRoot: defaultConnector().rootDir() })
+    ensureWindowsAppIdentity()
     registerIpc()
     // Write the Claude Code hook assets before any session can launch, so the
     // injected `--settings` in pty:create points at a real file.
