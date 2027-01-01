@@ -65,6 +65,10 @@ work without ESM friction), ESM React renderer.
   are pinned in the `LiveStrip` at the top of the list + marked `live` in rows. There is
   NO per-session terminal in `SessionPanel` anymore. Integrated-terminal effects run once
   per mount (stable `key`) — never re-create a pty on re-render (that caused a resume loop).
+  On restore (app start / renderer reload) tabs come back **dormant**: only the active tab
+  respawns its pty, the others relaunch when selected. Never respawn every persisted tab —
+  each one is a full `claude --resume` process (17 accumulated tabs once meant ~5 GB RAM
+  and a minutes-long CPU storm at startup).
 - **The pty backend is `@homebridge/node-pty-prebuilt-multiarch`** (N-API prebuilds →
   works with no toolchain). It is lazy-`require`d with a try/catch in `lib/pty.ts`; when it
   can't load the UI falls back to an external terminal. Keep that fallback intact. The

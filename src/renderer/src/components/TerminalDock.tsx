@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X, ChevronDown, ChevronUp, TerminalSquare, Pause, Smartphone, Loader2 } from 'lucide-react'
+import { X, ChevronDown, ChevronUp, TerminalSquare, Pause, Smartphone, Loader2, Moon } from 'lucide-react'
 import type { TerminalTarget, SessionState } from '@shared/types'
 import { TerminalView } from './TerminalView'
 import { ChatView } from './ChatView'
@@ -31,10 +31,8 @@ interface Props {
   /** "Reprendre": reclaim a phone-controlled session (reloads its tab). */
   onReclaim: (sessionId: string) => void
   /** Keys whose TerminalView may mount now. A restored tab outside this set is
-   *  queued (no pty yet) so we don't spawn every session's pty at once. */
+   *  dormant (no pty) until it becomes active — sessions never respawn unseen. */
   warmKeys: Set<string>
-  /** A warmed tab finished spawning its pty → the dock can warm the next queued one. */
-  onReady: (key: string) => void
   /** Right-click on a session in the list → the same menu as a history row. */
   onContextMenu?: (term: OpenTerminal, x: number, y: number) => void
   /** Project/folder label shown under each session title. */
@@ -66,7 +64,6 @@ export function TerminalDock({
   mobileControlled,
   onReclaim,
   warmKeys,
-  onReady,
   onContextMenu,
   projectFor,
   stateFor,
@@ -179,11 +176,10 @@ export function TerminalDock({
                     integrated
                     active={!collapsed && term.key === activeKey}
                     resizing={resizing}
-                    onReady={() => onReady(term.key)}
                   />
                 ) : (
-                  // Restored but still queued: no TerminalView yet (so no pty spawns).
-                  <QueuedTab />
+                  // Dormant (restored, never selected): no TerminalView → no pty.
+                  <DormantTab />
                 )}
               </div>
             )
@@ -198,9 +194,9 @@ export function TerminalDock({
           {terminals.map((term) => {
             const on = term.key === activeKey
             const paused = !!term.sessionId && mobileControlled.has(term.sessionId)
-            const queued = !paused && !warmKeys.has(term.key)
+            const dormant = !paused && !warmKeys.has(term.key)
             const project = projectFor?.(term) ?? null
-            const state = paused || queued ? undefined : stateFor?.(term)
+            const state = paused || dormant ? undefined : stateFor?.(term)
             return (
               <div
                 key={term.key}
@@ -247,8 +243,12 @@ export function TerminalDock({
                   <span className="flex shrink-0" title={t('dock.pausedShort')}>
                     <Pause className="h-3 w-3 text-primary" />
                   </span>
-                ) : queued ? (
-                  <span className="led led-active animate-led-pulse" title={t('dock.queued')} />
+                ) : dormant ? (
+                  // Not an LED: dormant tabs have NO pty — a moon beats a pulsing
+                  // light that reads as 16 sessions running.
+                  <span className="flex shrink-0" title={t('dock.dormant')}>
+                    <Moon className="h-3 w-3 text-muted-foreground/70" />
+                  </span>
                 ) : (
                   <StateLed state={state} on={on} t={t} />
                 )}
@@ -301,11 +301,10 @@ function StateLed({
   return <span className={cn('led led-idle', on && 'animate-led-pulse')} title={t('dock.stateIdle')} />
 }
 
-/** Placeholder for a restored tab waiting its turn to load. No TerminalView is
- *  mounted yet, so no pty spawns — the point of the staggered restore. Rarely
- *  seen (the selected tab warms first), it's the fallback if the user opens a
- *  still-queued tab before its turn (selecting it warms it right away). */
-function QueuedTab(): JSX.Element {
+/** Pane of a dormant tab (restored, no pty yet). Barely ever seen: becoming
+ *  active is what warms a tab, so by the time this pane is visible the warm-up
+ *  is already under way — hence the spinner and "resuming" copy. */
+function DormantTab(): JSX.Element {
   const t = useT()
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-background/40 text-center">
