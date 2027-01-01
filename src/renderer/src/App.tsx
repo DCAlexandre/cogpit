@@ -897,7 +897,8 @@ export default function App(): JSX.Element {
       return [
         { label: t('menu.viewDetails'), icon: <PanelRight className="h-3.5 w-3.5" />, onClick: () => setSelected(s) },
         // Offer resume only when the owning CLI can reopen the conversation —
-        // sub-agent transcripts and Antigravity sessions stay preview-only.
+        // sub-agent transcripts (and Antigravity sessions without the agy
+        // binary) stay preview-only.
         ...(s.resumable
           ? [{ label: t('menu.resume'), icon: <Play className="h-3.5 w-3.5" />, onClick: () => resume(s) }]
           : []),

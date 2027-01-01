@@ -113,7 +113,7 @@ export function SessionPanel({ session, ideName, onClose, onResume, onPatch, onT
       {/* Action bar */}
       <div className="flex items-center gap-1.5 border-b border-border bg-background/40 px-3 py-2">
         {/* Preview-only when the owning CLI can't reopen the conversation
-            (sub-agents, Antigravity sessions). */}
+            (sub-agents, Antigravity sessions without the agy binary). */}
         {session.resumable && (
           <Button
             size="sm"

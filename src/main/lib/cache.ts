@@ -27,8 +27,10 @@ type CacheStore = Record<string, CacheEntry>
  *  v2: session cwd now captured from the FIRST message (resume fix).
  *  v3: per-session token usage + estimated cost added to ParsedSession.
  *  v4: usage deduped by message.id (multi-block lines were counted 2–2.5×).
- *  v5: `resumable` flag added to ParsedSession. */
-const CACHE_VERSION = 5
+ *  v5: `resumable` flag added to ParsedSession.
+ *  v6: gemini `resumable` now depends on the agy binary (Antigravity CLI
+ *      replaced gemini-cli) — cached `false` entries must be recomputed. */
+const CACHE_VERSION = 6
 
 interface CacheFile {
   version: number
