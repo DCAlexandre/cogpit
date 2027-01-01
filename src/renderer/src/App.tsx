@@ -70,10 +70,12 @@ export default function App(): JSX.Element {
   const [terminals, setTerminals] = useState<OpenTerminal[]>([])
   const [activeTermKey, setActiveTermKey] = useState<string | null>(null)
   const [dockCollapsed, setDockCollapsed] = useState(false)
-  // Keys whose TerminalView may mount (= pty spawned). On restore we warm only the
-  // selected tab, then the rest one-by-one, so a session store doesn't spawn every
-  // pty at once (that thundering herd froze the renderer). Only ever grows per tab
-  // (except on close) — a warmed tab never un-warms, so its pty is never re-created.
+  // Keys whose TerminalView may mount (= pty spawned). Restored tabs come back
+  // DORMANT (no pty) and only warm up when they become active: eagerly respawning
+  // every persisted tab meant N × `claude --resume` processes for sessions nobody
+  // was looking at (17 accumulated tabs ≈ 5 GB RAM + a minutes-long CPU storm at
+  // every start). Only ever grows per tab (except on close) — a warmed tab never
+  // un-warms, so its pty is never re-created.
   const [warmKeys, setWarmKeys] = useState<Set<string>>(() => new Set())
   // Sessions a phone has taken over: sessionId -> phone label. Their dock tab is
   // paused (pty killed, overlay shown); clearing one remounts the TerminalView,
@@ -87,13 +89,6 @@ export default function App(): JSX.Element {
   const termCounter = useRef(0)
   const hydratedRef = useRef(false)
   const restoredRef = useRef(false)
-  // Progressive restore pipeline: keys still waiting to warm up, read through a ref
-  // so the warm set can stay plain state. A ref mirror of warmKeys lets the pump
-  // skip tabs the user already selected (which warms them early).
-  const warmKeysRef = useRef<Set<string>>(warmKeys)
-  warmKeysRef.current = warmKeys
-  const warmQueueRef = useRef<string[]>([])
-  const warmTimerRef = useRef<ReturnType<typeof setTimeout>>()
 
   // Active locale: the explicit setting, or the device language when "auto".
   const locale = settings ? resolveLocale(settings.language) : deviceLocale()
@@ -127,39 +122,20 @@ export default function App(): JSX.Element {
     void rescan()
   }, [rescan])
 
-  // Pull the next queued terminal into the warm set (mounts it → spawns its pty).
-  // Skips tabs already warmed (e.g. the user selected one out of turn) and tabs that
-  // were closed meanwhile. Arms a safety timeout so a tab that never reports ready
-  // (wedged pty backend) can't stall the whole queue.
-  const warmNext = useCallback(() => {
-    clearTimeout(warmTimerRef.current)
-    let key: string | undefined
-    const live = terminalsRef.current
-    while (warmQueueRef.current.length) {
-      const k = warmQueueRef.current.shift() as string
-      if (!warmKeysRef.current.has(k) && live.some((term) => term.key === k)) {
-        key = k
-        break
-      }
-    }
-    if (!key) return
-    const next = key
-    setWarmKeys((cur) => (cur.has(next) ? cur : new Set(cur).add(next)))
-    warmTimerRef.current = setTimeout(warmNext, 6000)
-  }, [])
-
-  // A warmed tab finished spawning its pty → load the next queued one, after a short
-  // grace so its TUI can paint before we fire off the next (heavy) spawn.
-  const onTerminalReady = useCallback(() => {
-    if (!warmQueueRef.current.length) return
-    clearTimeout(warmTimerRef.current)
-    warmTimerRef.current = setTimeout(warmNext, 300)
-  }, [warmNext])
+  // The active tab is always warm: whatever made it active (the restore below, a
+  // click in the dock list, its neighbour closing), becoming active is the ONE
+  // thing that mounts a dormant tab's TerminalView and (re)spawns its pty.
+  useEffect(() => {
+    if (!activeTermKey) return
+    const key = activeTermKey
+    setWarmKeys((w) => (w.has(key) ? w : new Set(w).add(key)))
+  }, [activeTermKey])
 
   // Restore the dock terminals persisted from a previous run/reload (sleep wipes the
   // renderer and closes every tab). Runs once, after the first scan + app info are in —
-  // we need the session list to rebuild "resume" targets. Re-spawns the ptys, so a
-  // resumed tab re-runs `claude --resume <id>` and the conversation comes back.
+  // we need the session list to rebuild "resume" targets. Tabs come back DORMANT:
+  // only the previously active tab re-runs `claude --resume <id>`; the others show
+  // their tile in the dock list and only respawn when selected.
   useEffect(() => {
     if (restoredRef.current || !scan || !appInfo) return
     restoredRef.current = true
@@ -188,22 +164,14 @@ export default function App(): JSX.Element {
         termCounter.current = rebuilt.reduce((m, t) => Math.max(m, Number(t.key.replace('term-', '')) || 0), 0)
         const activeKey = rebuilt.some((t) => t.key === state.activeKey) ? (state.activeKey as string) : rebuilt[0].key
         setTerminals(rebuilt)
+        // The active-tab effect above warms this key → it alone respawns now. The
+        // other tabs stay dormant; the warm-everything-progressively pipeline this
+        // replaces still ended with every persisted session alive at once.
         setActiveTermKey(activeKey)
-        // Warm the selected tab now and queue the rest to load one-by-one. Restoring
-        // every pty at once made the app hang ("not responding") on wake/start.
-        setWarmKeys(new Set([activeKey]))
-        // Managed chat tabs never spawn a pty — no point queuing them for warm-up
-        // (they'd stall the queue waiting for an onReady that never comes).
-        warmQueueRef.current = rebuilt
-          .filter((t) => !(t.target.kind === 'resume' && t.target.session?.connectorId === 'ollama'))
-          .map((t) => t.key)
-          .filter((k) => k !== activeKey)
-        warmTimerRef.current = setTimeout(warmNext, 6000) // safety net if the first tab never signals ready
       }
       hydratedRef.current = true
     })
-    // warmNext is a stable useCallback; restoredRef guards against a second run.
-  }, [scan, appInfo, warmNext])
+  }, [scan, appInfo])
 
   // Persist the open dock terminals so they survive a renderer reload / app restart.
   useEffect(() => {
@@ -398,7 +366,8 @@ export default function App(): JSX.Element {
   const activateTerminal = useCallback((key: string) => {
     setActiveTermKey(key)
     setDockCollapsed(false)
-    // Selecting a still-queued tab jumps it to the front — load it immediately.
+    // Selecting a dormant tab warms it in the same batch (the active-tab effect
+    // would too, one frame later) — its TerminalView mounts and the pty spawns.
     setWarmKeys((w) => (w.has(key) ? w : new Set(w).add(key)))
   }, [])
 
@@ -407,7 +376,6 @@ export default function App(): JSX.Element {
     const idx = cur.findIndex((t) => t.key === key)
     const next = cur.filter((t) => t.key !== key)
     setTerminals(next)
-    warmQueueRef.current = warmQueueRef.current.filter((k) => k !== key)
     setWarmKeys((w) => {
       if (!w.has(key)) return w
       const n = new Set(w)
@@ -680,10 +648,9 @@ export default function App(): JSX.Element {
       return next
     })
     // Make sure its tab is warm so clearing the pause actually remounts the terminal
-    // (a tab taken over before it reached its turn in the restore queue is still cold).
+    // (a tab restored dormant and never selected is still cold).
     const term = terminalsRef.current.find((t) => t.sessionId === sessionId)
     if (term) {
-      warmQueueRef.current = warmQueueRef.current.filter((k) => k !== term.key)
       setWarmKeys((w) => (w.has(term.key) ? w : new Set(w).add(term.key)))
     }
   }, [])
@@ -1038,7 +1005,6 @@ export default function App(): JSX.Element {
           mobileControlled={mobileControlled}
           onReclaim={reclaimSession}
           warmKeys={warmKeys}
-          onReady={onTerminalReady}
           projectFor={projectForTerm}
           stateFor={stateForTerm}
           chatMode={settings.chatMode}
