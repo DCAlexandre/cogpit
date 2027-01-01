@@ -1,23 +1,26 @@
 /**
- * Gemini CLI / Antigravity adapter.
+ * Gemini CLI / Antigravity (`agy`) adapter.
  *
- * Since the Antigravity rebrand (gemini-cli 0.7x), conversations live in
- * `~/.gemini/antigravity-cli/`:
+ * Google replaced gemini-cli with the Antigravity CLI (binary `agy`, Go
+ * rewrite) in June 2026; only Enterprise installs keep a maintained `gemini`
+ * (≤0.50). Both eras share the SAME store — since the Antigravity rebrand
+ * (gemini-cli 0.7x) conversations live in `~/.gemini/antigravity-cli/`, and
+ * `agy` keeps writing there, so pre-migration history scans unchanged:
  *
  *   brain/<conversationId>/.system_generated/logs/transcript.jsonl   ← scanned
  *   brain/<conversationId>/.system_generated/logs/transcript_full.jsonl
- *   conversations/<conversationId>.db     (SQLite, summaries — not scanned)
  *   history.jsonl                         conversationId → workspace (real cwd)
  *
  * Transcript lines are steps: `USER_INPUT` (prompt wrapped in <USER_REQUEST>
  * tags), `PLANNER_RESPONSE` (model turn: prose in `content`, `tool_calls`,
  * token counters), `GENERIC` (tool output dumps) and `ERROR_MESSAGE`.
  *
- * Validated against a real 0.74.1 store. Known limits, deliberate for now:
- *  - Antigravity conversations cannot be reopened from a fresh terminal
- *    (`--resume` only indexes the legacy pre-Antigravity session store), so
- *    sessions are `resumable: false` — list/search/preview only.
- *  - Gemini models have no entry in pricing.ts → cost shows as “—”.
+ * Validated against a real 0.74.1 (gemini-cli) store AND a real agy-written
+ * store — identical step layout. Launching prefers `agy`, falls back to the
+ * legacy `gemini`. Resume: `agy --conversation <id>` reopens a conversation by
+ * id (the brain dir name), so sessions are resumable iff agy is on PATH; the
+ * legacy `gemini --resume` only indexes the pre-Antigravity session store, so
+ * without agy sessions stay list/search/preview only.
  */
 import { createReadStream, existsSync } from 'fs'
 import { readFile, stat } from 'fs/promises'
@@ -35,6 +38,18 @@ const MAX_SEARCH_LEN = 16000
 /** Store root (the brain/ dir). Env override so the selftest can use fixtures. */
 function geminiRoot(): string {
   return process.env.COGPIT_GEMINI_ROOT || join(homedir(), '.gemini', 'antigravity-cli', 'brain')
+}
+
+/** Only agy can reopen a stored conversation (`--conversation <id>`). */
+function hasAgy(): boolean {
+  return binOnPath('agy')
+}
+
+/** Preferred launcher: `agy`, with the legacy npm `gemini` as fallback. */
+function launchBin(): 'agy' | 'gemini' | null {
+  if (hasAgy()) return 'agy'
+  if (binOnPath('gemini')) return 'gemini'
+  return null
 }
 
 function num(v: unknown): number {
@@ -190,9 +205,10 @@ async function parse(filePath: string, projectDir: string): Promise<ParsedResult
     updatedAt: updatedAt ?? new Date(st.mtimeMs).toISOString(),
     sizeBytes: st.size,
     isAgent: false,
-    // `gemini --resume` only indexes the legacy session store — Antigravity
-    // conversations can't be reopened from a fresh terminal.
-    resumable: false,
+    // `agy --conversation <id>` reopens any stored conversation; the legacy
+    // `gemini` can't (its --resume only indexes the pre-Antigravity store).
+    // Like codex, this is cached with the parse — CACHE_VERSION guards it.
+    resumable: hasAgy(),
     firstPrompt,
     usage: summarizeUsage(usageByModel)
   }
@@ -227,23 +243,34 @@ async function readTranscript(filePath: string, maxMessages = 2000): Promise<Tra
 }
 
 function resumeSpec(session: ParsedSession): ResumeSpec {
-  // Not reachable from the UI (sessions are resumable: false) — kept honest as
-  // “open a fresh Antigravity session in the same workspace”.
   const cwd = session.cwd || process.cwd()
+  if (hasAgy()) {
+    // The conversation id is the brain dir name (= session.id).
+    return {
+      command: 'agy',
+      args: ['--conversation', session.id],
+      cwd,
+      display: `agy --conversation ${session.id}`
+    }
+  }
+  // Legacy gemini can't reopen the conversation (resumable is false then, so
+  // the UI never offers this) — kept honest as “fresh session, same workspace”.
   return { command: 'gemini', args: [], cwd, display: 'gemini' }
 }
 
 function newSessionSpec(cwd: string): ResumeSpec {
-  return { command: 'gemini', args: [], cwd, display: 'gemini' }
+  const bin = launchBin() ?? 'agy'
+  return { command: bin, args: [], cwd, display: bin }
 }
 
 export const geminiAdapter: SessionAdapter = {
+  // Stable id — session metas/customisations reference it; survives the rebrand.
   id: 'gemini-cli',
-  label: 'Gemini (Antigravity)',
+  label: 'Antigravity (Gemini)',
   kind: 'scanner',
   // Only light up once the CLI has actually written its store.
   available: () => existsSync(geminiRoot()),
-  canLaunch: () => binOnPath('gemini'),
+  canLaunch: () => launchBin() !== null,
   rootDir: geminiRoot,
   // One transcript.jsonl per conversation; transcript_full.jsonl (raw request
   // dumps) and everything else in the tree must not match.

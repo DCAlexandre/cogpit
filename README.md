@@ -34,7 +34,8 @@ pilot them from your phone.
 
 ## Features
 
-- **Multi-engine connectors** — Claude Code, Codex CLI and Gemini/Antigravity are
+- **Multi-engine connectors** — Claude Code, Codex CLI and Antigravity (the `agy`
+  CLI, ex-Gemini CLI — both eras share one store, nothing is lost on migration) are
   scanned from their native stores; local **Ollama** models get managed conversations
   that Cogpit owns end to end. Enable/disable connectors in Settings; a picker asks
   which engine when several can start a conversation.

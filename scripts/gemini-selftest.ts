@@ -93,6 +93,11 @@ writeFileSync(
 )
 
 async function main(): Promise<void> {
+  // Default scenario: the Antigravity CLI (agy) is installed. `COGPIT_BIN_*`
+  // is read on every binOnPath call (before its cache), so tests flip it live.
+  process.env.COGPIT_BIN_AGY = '1'
+  process.env.COGPIT_BIN_GEMINI = '0'
+
   console.log('isSessionFile — name filter')
   ok(geminiAdapter.isSessionFile('transcript.jsonl'), 'transcript.jsonl accepted')
   ok(!geminiAdapter.isSessionFile('transcript_full.jsonl'), 'transcript_full.jsonl rejected')
@@ -112,7 +117,7 @@ async function main(): Promise<void> {
   ok(session.messageCount === 3, 'messageCount = 1 user + 2 planner (GENERIC/errors skipped)')
   ok(session.createdAt === '2026-12-24T14:09:32Z', 'createdAt = first step')
   ok(session.updatedAt === '2026-12-24T14:27:08Z', 'updatedAt = last step')
-  ok(session.resumable === false, 'Antigravity conversations are not resumable')
+  ok(session.resumable === true, 'resumable with agy on PATH (--conversation reopens by id)')
   ok(searchText.includes('mcp comete') && searchText.includes('stdio mcp server'), 'search covers prompt + prose')
 
   console.log('usage — planner token counters, vendor pricing')
@@ -135,11 +140,29 @@ async function main(): Promise<void> {
   ok(msgs[2].role === 'system' && msgs[2].text.includes('503'), 'transport error surfaces as system turn')
   ok(msgs[3].role === 'assistant' && msgs[3].text.includes('mcp_config.json'), 'final prose kept (markdown intact)')
 
-  console.log('specs')
+  console.log('specs — agy era (Antigravity CLI on PATH)')
   const r = geminiAdapter.resumeSpec(session)
-  ok(r.command === 'gemini' && r.cwd === 'A:\\_tmp', 'resumeSpec = fresh gemini in the workspace (UI never offers it)')
+  ok(r.command === 'agy' && r.args.join(' ') === `--conversation ${CONV}`, 'resumeSpec = agy --conversation <id>')
+  ok(r.cwd === 'A:\\_tmp', 'resume runs in the recovered workspace')
   const n = geminiAdapter.newSessionSpec('C:/work/proj')
-  ok(n.command === 'gemini' && n.cwd === 'C:/work/proj', 'new session = bare gemini in cwd')
+  ok(n.command === 'agy' && n.cwd === 'C:/work/proj', 'new session = bare agy in cwd')
+  ok(geminiAdapter.canLaunch?.() === true, 'canLaunch true with agy')
+
+  console.log('specs — legacy gemini fallback (pre-migration / Enterprise)')
+  process.env.COGPIT_BIN_AGY = '0'
+  process.env.COGPIT_BIN_GEMINI = '1'
+  const { session: legacy } = await geminiAdapter.parse(transcriptFile, CONV)
+  ok(legacy.resumable === false, 'not resumable without agy (gemini --resume misses this store)')
+  const lr = geminiAdapter.resumeSpec(legacy)
+  ok(lr.command === 'gemini' && lr.args.length === 0, 'resumeSpec honest fallback = fresh gemini (UI never offers it)')
+  const ln = geminiAdapter.newSessionSpec('C:/work/proj')
+  ok(ln.command === 'gemini' && ln.cwd === 'C:/work/proj', 'new session = bare gemini in cwd')
+  ok(geminiAdapter.canLaunch?.() === true, 'canLaunch true with legacy gemini only')
+
+  console.log('specs — no CLI installed')
+  process.env.COGPIT_BIN_GEMINI = '0'
+  ok(geminiAdapter.canLaunch?.() === false, 'canLaunch false with neither agy nor gemini')
+  ok(geminiAdapter.available(), 'store still scanned (history preserved) even with no CLI')
 
   console.log(failures === 0 ? '\nALL GREEN' : `\n${failures} FAILURE(S)`)
   process.exit(failures === 0 ? 0 : 1)
